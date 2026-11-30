@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ExamPrep – Practise MCQs from your own PDFs</title>
+<meta name="description" content="A free Android app that turns your MCQ PDFs into a practice question bank: quick questions, timed tests, topic search and a report card. Works offline.">
+<meta property="og:title" content="ExamPrep – Practise MCQs from your own PDFs">
+<meta property="og:description" content="Turn your MCQ PDFs into a practice app: quick questions, exam-style tests, topic search and a report card. Free, offline, Android.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#2E5AAC">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232E5AAC'/%3E%3Cpath d='M20 12h18l8 8v30a2 2 0 0 1-2 2H20a2 2 0 0 1-2-2V14a2 2 0 0 1 2-2z' fill='%23fff'/%3E%3Cpath d='M24 35l6 6 11-13' stroke='%232E5AAC' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f7f8fc;
+    --surface: #ffffff;
+    --surface-2: #eef2fb;
+    --text: #15181e;
+    --text-2: #4b5262;
+    --line: rgba(15, 20, 30, 0.10);
+    --primary: #2e5aac;
+    --primary-hover: #244a91;
+    --on-primary: #ffffff;
+    --link: #2e5aac;
+    --teal: #00796b;
+    --teal-soft: #d7efec;
+    --ok: #2e7d32; --ok-bg: #d4edda; --ok-ink: #0b3d1b;
+    --bad: #c62828; --bad-bg: #f8d7da; --bad-ink: #5c1219;
+    --mark: #8e4ec6;
+    /* app screens */
+    --phone-frame: #1b1e25;
+    --screen: #fcf8ff;
+    --screen-card: #f2eef6;
+    --screen-text: #1c1b1f;
+    --screen-muted: #5d5a66;
+    --screen-line: #c9c5d0;
+    --chip: #b2dfdb;
+    --screen-accent: #2e5aac;
+    --nav: #f0ecf4;
+    --series: #257de0;
+    --grid: #e7e7e7;
+    --heat0: #ebe7ee; --heat1: #6aabf1; --heat2: #338ced; --heat3: #1b64be; --heat4: #0e3d7e;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1116;
+      --surface: #171a21;
+      --surface-2: #1e2330;
+      --text: #eceef3;
+      --text-2: #a9b0be;
+      --line: rgba(255, 255, 255, 0.10);
+      --primary: #2e5aac;
+      --primary-hover: #3a69c2;
+      --link: #9db8ff;
+      --teal: #80cbc4;
+      --teal-soft: #173a37;
+      --ok: #81c784; --ok-bg: #1e4d2b; --ok-ink: #cdefd6;
+      --bad: #ef9a9a; --bad-bg: #5c1f24; --bad-ink: #f8d7da;
+      --mark: #ddb8ff;
+      --phone-frame: #000000;
+      --screen: #141218;
+      --screen-card: #211f26;
+      --screen-text: #e6e1e5;
+      --screen-muted: #a9a4b0;
+      --screen-line: #49454f;
+      --chip: #00504a;
+      --screen-accent: #b0c6ff;
+      --nav: #1d1b20;
+      --series: #338ced;
+      --grid: #303030;
+      --heat0: #2a2a2a; --heat1: #0f4a96; --heat2: #2370cd; --heat3: #519ced; --heat4: #9dc8f7;
+      color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  }
+  a { color: var(--link); }
+  img, svg { max-width: 100%; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+  section { padding: 56px 0; }
+  h1, h2, h3 { line-height: 1.2; margin: 0 0 12px; }
+  h1 { font-size: clamp(2rem, 6vw, 3.1rem); letter-spacing: -0.02em; }
+  h2 { font-size: clamp(1.5rem, 4vw, 2rem); letter-spacing: -0.01em; }
+  h3 { font-size: 1.1rem; }
+  p { margin: 0 0 12px; }
+  .lead { font-size: 1.15rem; color: var(--text-2); max-width: 36em; }
+  .muted { color: var(--text-2); }
+  .small { font-size: 0.9rem; }
+
+  /* header */
+  header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; font-size: 1.1rem; }
+  .brand svg { width: 32px; height: 32px; }
+  nav a { color: var(--text-2); text-decoration: none; margin-left: 18px; font-size: 0.95rem; }
+  nav a:hover { color: var(--text); }
+  @media (max-width: 640px) { nav .hide-sm { display: none; } }
+
+  /* buttons */
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px;
+    background: var(--primary); color: var(--on-primary);
+    padding: 14px 22px; border-radius: 999px; text-decoration: none;
+    font-weight: 650; font-size: 1.05rem; border: 0;
+    box-shadow: 0 6px 18px rgba(46, 90, 172, 0.28);
+  }
+  .btn:hover { background: var(--primary-hover); }
+  .btn svg { width: 22px; height: 22px; }
+  .btn.small-btn { padding: 8px 16px; font-size: 0.95rem; box-shadow: none; }
+  .btn-note { margin-top: 10px; font-size: 0.9rem; color: var(--text-2); }
+
+  /* hero */
+  .hero { padding-top: 40px; }
+  .hero-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 40px; align-items: center; }
+  @media (max-width: 860px) { .hero-grid { grid-template-columns: 1fr; } .hero-phone { justify-self: center; } }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 24px; }
+  .pill { background: var(--surface-2); color: var(--text-2); border-radius: 999px; padding: 4px 12px; font-size: 0.88rem; }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; counter-reset: step; }
+  @media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+  .step { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  .step .num { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--primary); color: #fff; font-weight: 700; margin-bottom: 10px; }
+
+  /* features */
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; }
+  @media (max-width: 900px) { .features { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .features { grid-template-columns: 1fr; } }
+  .feature { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  .feature .icon { font-size: 1.6rem; line-height: 1; margin-bottom: 10px; display: block; }
+  .feature p { color: var(--text-2); margin: 0; }
+
+  /* screens carousel */
+  .screens { display: flex; gap: 24px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 8px 4px 20px; margin-top: 24px; }
+  .screens figure { margin: 0; scroll-snap-align: center; flex: 0 0 auto; text-align: center; }
+  .screens figcaption { margin-top: 12px; font-weight: 600; }
+  .screens figcaption span { display: block; font-weight: 400; color: var(--text-2); font-size: 0.9rem; max-width: 250px; margin: 2px auto 0; }
+
+  /* phone mock-ups (drawn in HTML: example content, not real exam questions) */
+  .phone {
+    width: 264px; height: 548px; border-radius: 34px; border: 9px solid var(--phone-frame);
+    background: var(--screen); color: var(--screen-text); overflow: hidden; position: relative;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.18); text-align: left; font-size: 12px; line-height: 1.4;
+    display: flex; flex-direction: column;
+  }
+  .phone .bar { height: 18px; display: flex; justify-content: space-between; padding: 2px 14px; font-size: 10px; color: var(--screen-muted); }
+  .phone .title { font-size: 19px; padding: 6px 14px 8px; display: flex; align-items: center; justify-content: space-between; }
+  .phone .title small { font-size: 11px; color: var(--screen-accent); font-weight: 600; }
+  .phone .body { flex: 1; padding: 0 12px; overflow: hidden; }
+  .phone .label { color: var(--screen-accent); font-weight: 600; font-size: 10.5px; margin-bottom: 4px; }
+  .phone .stem { font-weight: 600; font-size: 12.5px; margin-bottom: 8px; }
+  .opt { display: flex; align-items: center; gap: 8px; border: 1px solid var(--screen-line); border-radius: 9px; padding: 7px 8px; margin-bottom: 6px; background: var(--screen-card); font-size: 11.5px; }
+  .opt b { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 10px; flex: 0 0 auto; color: var(--screen-muted); }
+  .opt.ok { background: var(--ok-bg); border: 2px solid var(--ok); color: var(--ok-ink); }
+  .opt.ok b { background: var(--ok); color: #fff; }
+  .opt.bad { background: var(--bad-bg); border: 2px solid var(--bad); color: var(--bad-ink); }
+  .opt.bad b { background: var(--bad); color: #fff; }
+  .opt.sel { background: #d9e2ff; border: 2px solid #2e5aac; color: #001a43; }
+  .opt.sel b { background: #2e5aac; color: #fff; }
+  .explain { background: var(--screen-card); border-radius: 9px; padding: 8px; font-size: 11px; }
+  .explain .h { color: var(--teal); font-weight: 600; }
+  .meter { display: flex; justify-content: space-around; align-items: center; background: var(--nav); padding: 8px 6px; font-size: 10px; }
+  .ring { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 9.5px;
+          background: radial-gradient(closest-side, var(--nav) 76%, transparent 78% 100%), conic-gradient(var(--ok) var(--p), var(--screen-line) 0); }
+  .meter .m { display: flex; align-items: center; gap: 5px; }
+  .meter .today { text-align: center; font-size: 10px; }
+  .meter .today strong { display: block; font-size: 16px; }
+  .navbar { display: flex; justify-content: space-around; background: var(--nav); border-top: 1px solid var(--line); padding: 6px 0 8px; font-size: 9.5px; color: var(--screen-muted); }
+  .navbar span { text-align: center; }
+  .navbar span i { display: block; font-style: normal; font-size: 13px; margin: 0 auto 1px; width: 34px; border-radius: 10px; }
+  .navbar .on { color: var(--teal); font-weight: 600; }
+  .navbar .on i { background: var(--chip); }
+  .field { border: 1px solid var(--screen-muted); border-radius: 6px; padding: 7px 10px; margin-bottom: 8px; font-size: 12.5px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { border: 1px solid var(--screen-line); border-radius: 7px; padding: 3px 8px; font-size: 10.5px; }
+  .chip.on { background: var(--chip); border-color: transparent; }
+  .row-btns { display: flex; gap: 6px; margin: 6px 0 8px; }
+  .mbtn { background: #2e5aac; color: #fff; border-radius: 999px; padding: 5px 10px; font-size: 10.5px; }
+  .mbtn.outline { background: transparent; color: var(--screen-accent); border: 1px solid var(--screen-line); }
+  .hit { background: var(--screen-card); border-radius: 9px; padding: 7px 8px; margin-bottom: 6px; font-size: 11px; }
+  .hit .label { margin-bottom: 2px; }
+  .palette { display: flex; gap: 5px; padding: 4px 12px 8px; border-bottom: 1px solid var(--screen-line); margin-bottom: 8px; }
+  .dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; border: 1px solid var(--screen-line); }
+  .dot.a { background: var(--chip); border-color: transparent; }
+  .dot.m { background: var(--mark); border-color: transparent; color: #fff; }
+  .dot.c { background: #2e5aac; border-color: transparent; color: #fff; }
+  .testbar { display: flex; gap: 6px; padding: 8px 10px 10px; background: var(--nav); }
+  .testbar span { flex: 1; text-align: center; border: 1px solid var(--screen-line); border-radius: 999px; padding: 5px 0; font-size: 10.5px; }
+  .testbar span.fill { background: #2e5aac; color: #fff; border-color: transparent; }
+  .tiles { background: #d9e2ff; color: #001a43; border-radius: 10px; padding: 8px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 8px; }
+  .tiles strong { font-size: 17px; display: block; font-weight: 500; }
+  .tiles span { font-size: 9.5px; }
+  .card { background: var(--screen-card); border-radius: 10px; padding: 8px; margin-bottom: 8px; }
+  .card .h { font-size: 11.5px; font-weight: 600; margin-bottom: 4px; }
+  .heat { display: grid; grid-template-columns: repeat(14, 1fr); grid-auto-flow: column; grid-template-rows: repeat(7, 9px); gap: 2px; }
+  .heat i { border-radius: 2px; background: var(--heat0); }
+  .heat i.h1 { background: var(--heat1); } .heat i.h2 { background: var(--heat2); } .heat i.h3 { background: var(--heat3); } .heat i.h4 { background: var(--heat4); }
+  .bars div { font-size: 10px; display: flex; justify-content: space-between; }
+  .bars span.b { display: block; height: 6px; background: var(--series); border-radius: 0 3px 3px 0; margin: 2px 0 5px; }
+
+  /* install */
+  .install { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: start; }
+  @media (max-width: 860px) { .install { grid-template-columns: 1fr; } }
+  ol.big { margin: 0; padding: 0; list-style: none; counter-reset: i; }
+  ol.big li { counter-increment: i; position: relative; padding: 0 0 18px 48px; }
+  ol.big li::before { content: counter(i); position: absolute; left: 0; top: -2px; width: 34px; height: 34px; border-radius: 50%; background: var(--teal-soft); color: var(--teal); display: grid; place-items: center; font-weight: 700; }
+  .note { background: var(--surface-2); border-radius: 14px; padding: 16px 18px; }
+
+  /* pdf check */
+  .check { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
+  @media (max-width: 760px) { .check { grid-template-columns: 1fr; } }
+  .check ul { list-style: none; margin: 0; padding: 0; }
+  .check li { padding: 6px 0 6px 30px; position: relative; }
+  .check li::before { position: absolute; left: 0; top: 6px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+  .yes li::before { content: "✓"; background: var(--ok-bg); color: var(--ok); }
+  .no li::before { content: "✕"; background: var(--bad-bg); color: var(--bad); }
+  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+
+  /* faq */
+  details { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin-bottom: 10px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 10px 0 2px; color: var(--text-2); }
+
+  .soon { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 20px; }
+  .soon div { background: var(--surface); border: 1px dashed var(--line); border-radius: 14px; padding: 14px 16px; color: var(--text-2); }
+  .soon strong { color: var(--text); display: block; }
+
+  .cta { text-align: center; background: var(--surface-2); border-radius: 24px; padding: 40px 20px; }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--text-2); font-size: 0.9rem; }
+  footer code { word-break: break-all; font-size: 0.8rem; }
+  .alt { background: var(--surface); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="ExamPrep home">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#2E5AAC"/><path d="M20 12h18l8 8v30a2 2 0 0 1-2 2H20a2 2 0 0 1-2-2V14a2 2 0 0 1 2-2z" fill="#fff"/><path d="M24 35l6 6 11-13" stroke="#2E5AAC" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      ExamPrep
+    </a>
+    <nav>
+      <a class="hide-sm" href="#features">Features</a>
+      <a class="hide-sm" href="#install">How to install</a>
+      <a class="hide-sm" href="#faq">FAQ</a>
+      <a class="btn small-btn" href="apk/ExamPrep-v0.1.1.apk" download>Download</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <h1>Turn your MCQ PDFs into a practice app</h1>
+        <p class="lead">You already have PDFs full of previous-year questions. ExamPrep reads them and turns them into quick practice, exam-style tests and a report card. All on your phone, no internet needed.</p>
+        <div class="pills">
+          <span class="pill">Free</span>
+          <span class="pill">Works offline</span>
+          <span class="pill">No sign-up</span>
+          <span class="pill">Made for NEET-PG, works for any MCQ exam</span>
+        </div>
+        <a class="btn" href="apk/ExamPrep-v0.1.1.apk" download>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/></svg>
+          Download for Android
+        </a>
+        <p class="btn-note">Version 0.1.1 · about 8 MB · Android 8.0 or newer · <a href="#install">How to install</a> · <a href="https://github.com/siddharth-j1/examPrep/releases">All versions</a></p>
+      </div>
+
+      <div class="hero-phone">
+        <div class="phone" role="img" aria-label="Example: the Practice screen. A question about the axillary nerve, the wrong answer shown in red, the right answer in green, an explanation, and an accuracy meter showing 72 percent overall.">
+          <div class="bar"><span>9:41</span><span>▮▮▮ 86%</span></div>
+          <div class="title">Practice</div>
+          <div class="body">
+            <div class="label">Anatomy · Upper limb PYQs · Q12</div>
+            <div class="stem">A footballer can't lift his arm sideways after a fracture of the surgical neck of the humerus. Which nerve is injured?</div>
+            <div class="opt bad"><b>A</b>Radial nerve</div>
+            <div class="opt ok"><b>B</b>Axillary nerve</div>
+            <div class="opt"><b>C</b>Musculocutaneous nerve</div>
+            <div class="opt"><b>D</b>Ulnar nerve</div>
+            <div class="explain"><span class="h">Final answer</span><br>The axillary nerve winds around the surgical neck of the humerus and supplies the deltoid.</div>
+          </div>
+          <div class="meter">
+            <div class="m"><div class="ring" style="--p:72%">72%</div><div>Overall<br><span style="color:var(--screen-muted)">412/572</span></div></div>
+            <div class="m"><div class="ring" style="--p:80%">80%</div><div>Last 50<br><span style="color:var(--screen-muted)">40/50</span></div></div>
+            <div class="today"><strong>14</strong>today</div>
+          </div>
+          <div class="navbar"><span class="on"><i>⌂</i>Practice</span><span><i>▶</i>Test</span><span><i>⌕</i>Search</span><span><i>▦</i>Reports</span><span><i>☰</i>Library</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section class="alt" id="how">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="lead">Three steps. No typing questions in yourself.</p>
+      <div class="steps">
+        <div class="step"><span class="num">1</span><h3>Make a folder for each subject</h3><p class="muted">Anatomy, Pharmacology, PSM… whatever you're studying.</p></div>
+        <div class="step"><span class="num">2</span><h3>Add your PDFs</h3><p class="muted">Pick a PDF of MCQs from your phone. The app finds every question, its options, the right answer and the explanation by itself.</p></div>
+        <div class="step"><span class="num">3</span><h3>Practise and track</h3><p class="muted">Answer one question at a time, take timed tests, and watch your scores improve on your report card.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="features">
+    <div class="wrap">
+      <h2>What you can do</h2>
+      <div class="features">
+        <div class="feature"><span class="icon" aria-hidden="true">📄</span><h3>Your PDFs become a question bank</h3><p>Questions, options, answers and explanations are picked up automatically, even from long PDFs. Anything the app isn't sure about waits in a Review list for you to accept or reject.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">📁</span><h3>A folder for every subject</h3><p>Keep subjects separate and add as many PDFs as you like to each one.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">🔒</span><h3>Lock what you haven't studied yet</h3><p>Add PDFs for future topics now. Locked folders stay out of practice and tests until you unlock them.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">⚡</span><h3>One question at a time</h3><p>Open the app and answer. You see the right answer and the explanation straight away, plus a meter with your accuracy overall, over your last 50 answers, and today.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">🔍</span><h3>Search any topic</h3><p>Type “bones” and get every bones question from all your PDFs, including ones that only say osteomyelitis, fracture or femur. Then practise or take a test on just those.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">⏱️</span><h3>Real exam-style tests</h3><p>Choose subjects or a topic, how many questions, a timer at NEET-PG pace, and +4 / −1 marking. Mark questions for review. Leave any time: your test is paused and waits for you.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">📊</span><h3>Your report card</h3><p>Marks, right / wrong / skipped and time for every test. A graph of your scores, a calendar of the days you studied, and your weakest subjects first.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">📴</span><h3>Private and offline</h3><p>No account and no internet. Your PDFs and scores never leave your phone: the app doesn't even ask for internet access.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">📱</span><h3>Light on your phone</h3><p>About 8 MB. Runs smoothly on budget phones with 4 GB of memory, and the screens also fit tablets.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREENS -->
+  <section class="alt" id="screens">
+    <div class="wrap">
+      <h2>A look inside</h2>
+      <p class="lead">Example screens with sample questions. The app itself comes with no questions: you add your own PDFs.</p>
+      <div class="screens">
+
+        <figure>
+          <div class="phone" role="img" aria-label="Example: the Search screen. The search word bones finds 12 questions across Anatomy and Orthopaedics, with buttons to practise or test on them.">
+            <div class="bar"><span>9:41</span><span>▮▮▮ 86%</span></div>
+            <div class="title">Search</div>
+            <div class="body">
+              <div class="field">⌕&nbsp; bones</div>
+              <div class="chips"><span class="chip on">Related terms</span><span class="chip">Show locked folders</span></div>
+              <div style="font-weight:600">12 questions · Anatomy (9) · Ortho (3)</div>
+              <div style="color:var(--screen-muted);font-size:10.5px">Also matching: osteo…, fractur…, femur…, skull…</div>
+              <div class="row-btns"><span class="mbtn">Practise these</span><span class="mbtn outline">Test on these</span></div>
+              <div class="hit"><div class="label">Pathology · Bone tumours · Q9</div><b>Osteo</b>sarcoma most commonly arises in which part of a long bone?</div>
+              <div class="hit"><div class="label">Anatomy · Upper limb · Q4</div>Commonest site of <b>fracture</b> of the clavicle?</div>
+              <div class="hit"><div class="label">Ortho · Infections · Q2</div>Earliest X-ray sign of acute <b>osteo</b>myelitis?</div>
+            </div>
+            <div class="navbar"><span><i>⌂</i>Practice</span><span><i>▶</i>Test</span><span class="on"><i>⌕</i>Search</span><span><i>▦</i>Reports</span><span><i>☰</i>Library</span></div>
+          </div>
+          <figcaption>Search a topic<span>One word finds related questions across all your PDFs.</span></figcaption>
+        </figure>
+
+        <figure>
+          <div class="phone" role="img" aria-label="Example: a timed test. Question 7 of 20 with 12 minutes 40 seconds left, a row of numbered question circles, and Previous, Mark and Next buttons.">
+            <div class="bar"><span>9:41</span><span>▮▮▮ 86%</span></div>
+            <div class="title">Q 7 / 20 <small>12:40 &nbsp; Pause &nbsp; Submit</small></div>
+            <div class="palette"><span class="dot a">1</span><span class="dot a">2</span><span class="dot m">3</span><span class="dot a">4</span><span class="dot a">5</span><span class="dot a">6</span><span class="dot c">7</span><span class="dot">8</span></div>
+            <div class="body">
+              <div class="label">Q7</div>
+              <div class="stem">Scurvy is caused by a deficiency of which vitamin?</div>
+              <div class="opt"><b>A</b>Vitamin A</div>
+              <div class="opt"><b>B</b>Vitamin B12</div>
+              <div class="opt sel"><b>C</b>Vitamin C</div>
+              <div class="opt"><b>D</b>Vitamin D</div>
+              <p style="color:var(--screen-muted);font-size:10.5px;margin-top:10px">Press back any time: the test pauses and the clock stops until you resume.</p>
+            </div>
+            <div class="testbar"><span>Previous</span><span>Mark</span><span class="fill">Next</span></div>
+          </div>
+          <figcaption>Exam-style tests<span>Timer, +4 / −1 marking, mark for review, pause and resume.</span></figcaption>
+        </figure>
+
+        <figure>
+          <div class="phone" role="img" aria-label="Example: the Reports screen. 18 tests taken, 64 percent average score, a line graph of scores rising from 42 to 70 percent, a calendar of study days, and accuracy by subject.">
+            <div class="bar"><span>9:41</span><span>▮▮▮ 86%</span></div>
+            <div class="title">Reports</div>
+            <div class="body">
+              <div class="tiles"><div><strong>18</strong><span>Tests taken</span></div><div><strong>64%</strong><span>Average test score</span></div></div>
+              <div class="card">
+                <div class="h">Score per test</div>
+                <svg viewBox="0 0 220 80" width="100%" aria-hidden="true">
+                  <g stroke="var(--grid)" stroke-width="1"><line x1="22" y1="8" x2="196" y2="8"/><line x1="22" y1="30" x2="196" y2="30"/><line x1="22" y1="52" x2="196" y2="52"/><line x1="22" y1="74" x2="196" y2="74"/></g>
+                  <g fill="var(--screen-muted)" font-size="7" text-anchor="end"><text x="18" y="10">100%</text><text x="18" y="32">75%</text><text x="18" y="54">50%</text><text x="18" y="76">25%</text></g>
+                  <polyline fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="26,58 50,53 74,56 98,47 122,44 146,40 170,41 192,34"/>
+                  <g fill="var(--series)" stroke="var(--screen-card)" stroke-width="1.5"><circle cx="26" cy="58" r="3"/><circle cx="50" cy="53" r="3"/><circle cx="74" cy="56" r="3"/><circle cx="98" cy="47" r="3"/><circle cx="122" cy="44" r="3"/><circle cx="146" cy="40" r="3"/><circle cx="170" cy="41" r="3"/><circle cx="192" cy="34" r="3"/></g>
+                  <text x="198" y="31" font-size="8" fill="var(--screen-text)">70%</text>
+                </svg>
+              </div>
+              <div class="card">
+                <div class="h">Activity · questions per day</div>
+                <div class="heat" aria-hidden="true">
+                  <i></i><i class="h1"></i><i></i><i class="h2"></i><i></i><i></i><i class="h1"></i>
+                  <i class="h1"></i><i></i><i class="h2"></i><i></i><i class="h1"></i><i></i><i></i>
+                  <i></i><i class="h2"></i><i class="h1"></i><i></i><i class="h3"></i><i></i><i class="h1"></i>
+                  <i class="h2"></i><i></i><i class="h1"></i><i class="h2"></i><i></i><i class="h1"></i><i></i>
+                  <i class="h1"></i><i class="h3"></i><i></i><i class="h2"></i><i class="h1"></i><i></i><i class="h2"></i>
+                  <i></i><i class="h2"></i><i class="h3"></i><i></i><i class="h2"></i><i class="h1"></i><i></i>
+                  <i class="h2"></i><i class="h1"></i><i class="h2"></i><i class="h3"></i><i></i><i class="h2"></i><i class="h1"></i>
+                  <i class="h3"></i><i class="h2"></i><i></i><i class="h2"></i><i class="h3"></i><i class="h1"></i><i></i>
+                  <i class="h2"></i><i class="h3"></i><i class="h2"></i><i class="h1"></i><i class="h3"></i><i class="h2"></i><i class="h1"></i>
+                  <i class="h3"></i><i class="h2"></i><i class="h4"></i><i class="h2"></i><i></i><i class="h3"></i><i class="h2"></i>
+                  <i class="h2"></i><i class="h4"></i><i class="h3"></i><i class="h2"></i><i class="h3"></i><i class="h1"></i><i class="h2"></i>
+                  <i class="h3"></i><i class="h3"></i><i class="h4"></i><i class="h2"></i><i class="h4"></i><i class="h3"></i><i class="h2"></i>
+                  <i class="h4"></i><i class="h3"></i><i class="h2"></i><i class="h4"></i><i class="h3"></i><i class="h2"></i><i class="h3"></i>
+                  <i class="h3"></i><i class="h4"></i><i class="h4"></i><i class="h3"></i><i></i><i></i><i></i>
+                </div>
+              </div>
+              <div class="card bars">
+                <div class="h">Accuracy by subject · weakest first</div>
+                <div><span>Pharmacology</span><span>58%</span></div><span class="b" style="width:58%"></span>
+                <div><span>Anatomy</span><span>71%</span></div><span class="b" style="width:71%"></span>
+              </div>
+            </div>
+            <div class="navbar"><span><i>⌂</i>Practice</span><span><i>▶</i>Test</span><span><i>⌕</i>Search</span><span class="on"><i>▦</i>Reports</span><span><i>☰</i>Library</span></div>
+          </div>
+          <figcaption>Report card<span>See your scores climb, the days you studied, and where you're weakest.</span></figcaption>
+        </figure>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- INSTALL -->
+  <section id="install">
+    <div class="wrap install">
+      <div>
+        <h2>How to install</h2>
+        <p class="lead">ExamPrep isn't on the Play Store yet, so you install the app file directly. It takes about a minute.</p>
+        <ol class="big">
+          <li><strong>Open this page on your Android phone</strong> and tap <em>Download for Android</em>. A file called <em>ExamPrep-v0.1.1.apk</em> (about 8 MB) downloads.</li>
+          <li><strong>Open the downloaded file</strong> from the notification or your Downloads folder.</li>
+          <li><strong>If your phone asks, allow "Install unknown apps"</strong> for your browser or file manager. A settings page opens: switch it on, then press back.</li>
+          <li><strong>Tap Install.</strong> Android or Play Protect may show a warning because the app isn't from the Play Store. If you got this link from someone you trust, choose the option to install anyway (on some phones it's under <em>More details</em>).</li>
+          <li><strong>Open ExamPrep</strong>, go to <em>Library</em>, make a folder, and tap <em>Import PDF</em>.</li>
+        </ol>
+      </div>
+      <div class="note">
+        <h3>Good to know</h3>
+        <p><strong>Updating:</strong> download the newer file and install it over the old one. Your folders, questions and scores stay.</p>
+        <p><strong>No backup yet:</strong> everything is stored only on your phone, so uninstalling the app deletes your questions and scores.</p>
+        <p style="margin:0"><strong>Checking the file (optional):</strong> its SHA-256 fingerprint is listed at the bottom of this page.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- WHICH PDFS -->
+  <section class="alt" id="pdfs">
+    <div class="wrap">
+      <h2>Which PDFs work?</h2>
+      <p class="lead">Most question-bank PDFs made on a computer work well. Here's a quick check.</p>
+      <div class="check">
+        <div class="box yes">
+          <h3>Works</h3>
+          <ul>
+            <li>PDFs with real text: you can select or copy words when you open them in a PDF reader</li>
+            <li>Numbered questions with options like (A) (B) (C) (D) or a) b) c) d)</li>
+            <li>An answer next to each question, such as "Answer: B" or "Correct answer: (B)"</li>
+            <li>Explanations, when the PDF has them (Concept, Explanation, Quick recall…)</li>
+          </ul>
+        </div>
+        <div class="box no">
+          <h3>Not yet</h3>
+          <ul>
+            <li>Scanned pages or photos of a book</li>
+            <li>Answer keys printed only at the end of the book</li>
+            <li>Questions that depend on a picture (they go to Review, but the image isn't shown yet)</li>
+          </ul>
+        </div>
+      </div>
+      <p class="muted" style="margin-top:16px">Not sure? Just try it: the app tells you how many questions it found, and anything it isn't sure about waits for you in Review.</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq">
+    <div class="wrap">
+      <h2>Questions</h2>
+      <details><summary>Is it free?</summary><p>Yes. No ads, no sign-up.</p></details>
+      <details><summary>Does it come with questions?</summary><p>No. ExamPrep is an empty practice app: you add PDFs you already have. Please only use PDFs you're allowed to use.</p></details>
+      <details><summary>Does it need internet?</summary><p>No. Once installed, everything works in airplane mode. The app doesn't even have permission to use the internet.</p></details>
+      <details><summary>Are my PDFs or scores uploaded anywhere?</summary><p>No. They stay on your phone. There's no account and nothing is sent anywhere.</p></details>
+      <details><summary>Which exams is it for?</summary><p>It was built with NEET-PG in mind (+4 / −1 marking, 70 seconds per question), but it works for any exam with multiple-choice questions. You can switch to simple +1 / 0 marking or turn the timer off.</p></details>
+      <details><summary>My PDF imported wrongly or found no questions</summary><p>Some PDF layouts aren't supported yet (see "Which PDFs work?"). Questions the app isn't sure about go to Review, where you can accept or reject them. You can also <a href="https://github.com/siddharth-j1/examPrep/issues">report a problem on GitHub</a>.</p></details>
+      <details><summary>Is there an iPhone version?</summary><p>Not at the moment. ExamPrep is for Android phones and tablets running Android 8.0 or newer.</p></details>
+    </div>
+  </section>
+
+  <!-- COMING SOON -->
+  <section class="alt" id="soon">
+    <div class="wrap">
+      <h2>Coming next</h2>
+      <div class="soon">
+        <div><strong>Open PDFs from Telegram or WhatsApp</strong>Share a PDF straight into ExamPrep.</div>
+        <div><strong>Scanned PDFs</strong>Read questions from photos and scanned books, still offline.</div>
+        <div><strong>Answer keys at the end</strong>Support books that print all answers on the last pages.</div>
+        <div><strong>Mistake notebook</strong>Your wrong answers come back for revision at the right time.</div>
+        <div><strong>Practice questions from your notes</strong>Optional and experimental: AI drafts extra questions from your own notes for you to review, on phones with 6 GB+ memory.</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap"><div class="cta">
+      <h2>Start practising with the PDFs you already have</h2>
+      <p class="muted">Free · offline · about 8 MB</p>
+      <a class="btn" href="apk/ExamPrep-v0.1.1.apk" download>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/></svg>
+        Download for Android
+      </a>
+    </div></div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>ExamPrep</strong> version 0.1.1 · Android 8.0+ · 8.1 MB · <a href="https://github.com/siddharth-j1/examPrep/releases">All versions</a> · <a href="https://github.com/siddharth-j1/examPrep">Source code on GitHub</a></p>
+    <p>SHA-256 of ExamPrep-v0.1.1.apk:<br><code>7e247c51eeef051977cd2dfaf237d19fd8f5e3d945b2d3c158e1ade2e4db1434</code></p>
+    <p>The screens above are illustrations with sample questions. ExamPrep doesn't include any question content.</p>
+  </div>
+</footer>
+
+</body>
+</html>
