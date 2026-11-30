@@ -6,3 +6,6 @@ local.properties
 # Test fixtures are derived from copyrighted PDFs: keep them local.
 parser/src/test/resources/fixtures/
 .kotlin/
+
+# Release signing key + passwords: NEVER commit. Back these up privately.
+signing/

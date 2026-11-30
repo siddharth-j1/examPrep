@@ -11,6 +11,12 @@ An offline Android app that turns your own PYQ PDFs into a practice question ban
 
 Runs on 4 GB RAM phones (tested on a Realme Narzo 20) and tablets. Release APK is about 8 MB.
 
+## Install
+
+Download [`apk/ExamPrep-v0.1.1.apk`](apk/ExamPrep-v0.1.1.apk) on an Android phone (Android 8 or newer, 64-bit), open it, and allow "install unknown apps" when asked. The SHA-256 checksum is in `apk/ExamPrep-v0.1.1.apk.sha256`.
+
+If a development (debug) build is already installed, uninstall it first: the two are signed with different keys, so Android won't update one with the other.
+
 ## Build
 
 Requirements: JDK 17, Android SDK with platform `android-37.1`.
@@ -20,6 +26,7 @@ cd android
 ./gradlew :parser:test        # parser, search and text tests (JVM)
 ./gradlew :app:assembleDebug  # app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:assembleRelease # signed only if android/signing/keystore.properties exists (kept out of git)
 ```
 
 ## Layout
