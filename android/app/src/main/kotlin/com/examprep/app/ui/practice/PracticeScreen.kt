@@ -41,6 +41,7 @@ import com.examprep.app.ui.common.AppScaffold
 import com.examprep.app.ui.common.EmptyState
 import com.examprep.app.ui.common.ExplanationBlock
 import com.examprep.app.ui.common.QuestionBlock
+import com.examprep.app.ui.common.QuestionPlaceRow
 import com.examprep.app.ui.common.appViewModel
 import com.examprep.app.ui.theme.LocalAnswerColors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -180,7 +181,7 @@ fun PracticeScreen() {
                         }
                         Column(Modifier.weight(1f).padding(20.dp)) {
                             Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                                if (state.chosen != null) ExplanationBlock(q.question.sections)
+                                if (state.chosen != null) ExplanationBlock(q.question.sections, images = q.question.explanationImages)
                             }
                             MeterBar(meter)
                         }
@@ -192,7 +193,7 @@ fun PracticeScreen() {
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             PracticeQuestion(q, state.chosen, vm::choose)
-                            if (state.chosen != null) ExplanationBlock(q.question.sections)
+                            if (state.chosen != null) ExplanationBlock(q.question.sections, images = q.question.explanationImages)
                             NextButton(state.chosen != null, vm::next)
                         }
                         MeterBar(meter)
@@ -214,7 +215,9 @@ private fun PracticeQuestion(q: PoolQuestion, chosen: Int?, onChoose: (Int) -> U
         answerIndex = q.question.answerIndex,
         reveal = chosen != null,
         onChoose = if (chosen == null) onChoose else null,
+        images = q.question.images,
     )
+    QuestionPlaceRow(q.question.id)
 }
 
 @Composable

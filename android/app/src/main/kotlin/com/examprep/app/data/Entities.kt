@@ -90,7 +90,7 @@ data class DocumentEntity(
 @Entity(
     tableName = "questions",
     foreignKeys = [ForeignKey(DocumentEntity::class, ["id"], ["documentId"], onDelete = ForeignKey.CASCADE)],
-    indices = [Index("documentId"), Index("status")],
+    indices = [Index("documentId"), Index("status"), Index("folderId")],
 )
 data class QuestionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -105,6 +105,20 @@ data class QuestionEntity(
     val sections: Map<String, String>,
     val flags: List<String>,
     val status: String,
+    /** Pictures of the question, as paths under filesDir/images ("12/img_3.jpg"). */
+    @ColumnInfo(defaultValue = "[]") val images: List<String> = emptyList(),
+    /** Pictures inside the explanation. */
+    @ColumnInfo(defaultValue = "[]") val explanationImages: List<String> = emptyList(),
+    /** Tags read from the PDF: "subject" (heading), "topic", "chapter", "year"… */
+    @ColumnInfo(defaultValue = "{}") val meta: Map<String, String> = emptyMap(),
+    /** The answer exactly as the PDF wrote it, shown when reviewing. */
+    val answerText: String? = null,
+    /** Topic tag: from the PDF ("Topic: Larynx") or set by the user. Searchable. */
+    val topic: String? = null,
+    /** Subject folder the user moved this question to; null = the folder of its PDF. */
+    val folderId: Long? = null,
+    /** Corrected by the user: re-reading the PDF keeps these questions as they are. */
+    @ColumnInfo(defaultValue = "0") val edited: Boolean = false,
 )
 
 @Entity(
@@ -165,6 +179,7 @@ data class QuestionFts(
     val stem: String,
     val options: String,
     val sections: String,
+    val topic: String?,
 )
 
 // ---- query results ----
@@ -197,6 +212,16 @@ data class Score(val total: Int = 0, val correct: Int = 0) {
     /** Accuracy 0..1, or null before any answers. */
     val accuracy: Float? get() = if (total == 0) null else correct.toFloat() / total
 }
+
+/** A question with where it lives: its PDF, and the subject folder it is filed under. */
+data class QuestionDetail(
+    @Embedded val question: QuestionEntity,
+    val docName: String,
+    val docFileName: String,
+    val docFolderId: Long,
+    val placeFolderId: Long,
+    val placeFolderName: String,
+)
 
 data class SearchHit(
     @Embedded val question: QuestionEntity,

@@ -261,24 +261,27 @@ class FolderViewModel(private val repo: ExamRepository, private val folderId: Lo
     val progress: StateFlow<Map<Long, ImportProgress>> = repo.importProgress
     val messages = repo.messages
 
-    fun import(uri: Uri) = repo.startImport(folderId, uri)
+    fun import(uris: List<Uri>) = repo.startImports(folderId, uris)
+    fun reread(docId: Long) = repo.reread(docId)
     fun setFolderLocked(locked: Boolean) = viewModelScope.launch { repo.setFolderLocked(folderId, locked) }
     fun setDocLocked(id: Long, locked: Boolean) = viewModelScope.launch { repo.setDocumentLocked(id, locked) }
     fun delete(doc: DocumentEntity) = viewModelScope.launch { repo.deleteDocument(doc) }
 }
 
 @Composable
-fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit) {
+fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit, onOpenPdf: (Long) -> Unit) {
     val vm = appViewModel { FolderViewModel(it, folderId) }
     val folder by vm.folder.collectAsStateWithLifecycle()
     val docs by vm.documents.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val snackbar = rememberSnackbarHost()
     var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
+    var rereading by rememberSaveable { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(vm::import)
+    // Several PDFs at once: tap-and-hold in the picker to select more than one.
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.import(uris)
     }
 
     AppScaffold(
@@ -290,7 +293,7 @@ fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit) {
             ExtendedFloatingActionButton(
                 onClick = { picker.launch(arrayOf("application/pdf")) },
                 icon = { Icon(Icons.Filled.Add, null) },
-                text = { Text("Import PDF") },
+                text = { Text("Import PDFs") },
             )
         },
     ) { padding ->
@@ -299,7 +302,8 @@ fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit) {
             list == null -> Unit
             list.isEmpty() -> EmptyState(
                 "No PDFs yet",
-                "Tap Import PDF and pick a PDF of MCQs. It's copied into the app and read on this phone. Nothing is uploaded.",
+                "Tap Import PDFs and pick one or more PDFs of MCQs (tap and hold to select several). " +
+                    "They're copied into the app and read on this phone. Nothing is uploaded.",
                 Modifier.padding(padding),
             )
             else -> LazyColumn(
@@ -317,12 +321,28 @@ fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit) {
                         onLock = { vm.setDocLocked(d.doc.id, it) },
                         onDelete = { deleting = d.doc.id },
                         onReview = { onReview(d.doc.id) },
+                        onOpen = { onOpenPdf(d.doc.id) },
+                        onReread = { rereading = d.doc.id },
                     )
                 }
             }
         }
     }
 
+    rereading?.let { id ->
+        val doc = docs?.firstOrNull { it.doc.id == id }?.doc
+        if (doc != null) {
+            ConfirmDialog(
+                title = "Read \"${doc.displayName}\" again?",
+                body = "The PDF is read again with the newest version of the question reader (pictures, " +
+                    "subjects and topics included). Your answer history, the subject/topic you set and the " +
+                    "questions you corrected are kept.",
+                confirm = "Read again",
+                onConfirm = { vm.reread(doc.id); rereading = null },
+                onDismiss = { rereading = null },
+            )
+        }
+    }
     deleting?.let { id ->
         val doc = docs?.firstOrNull { it.doc.id == id }?.doc
         if (doc != null) {
@@ -344,14 +364,18 @@ private fun DocumentRow(
     onLock: (Boolean) -> Unit,
     onDelete: () -> Unit,
     onReview: () -> Unit,
+    onOpen: () -> Unit,
+    onReread: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    var menu by remember { mutableStateOf(false) }
+    val busy = d.doc.status == DocStatus.IMPORTING
+    Card(onClick = onOpen, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(d.doc.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val status = when (d.doc.status) {
-                        DocStatus.IMPORTING -> progress?.let { "Reading page ${it.page} of ${it.pages}…" } ?: "Starting…"
+                        DocStatus.IMPORTING -> progress?.let { "Reading page ${it.page} of ${it.pages}…" } ?: "Waiting to be read…"
                         DocStatus.FAILED -> d.doc.error ?: "Import failed"
                         else -> "${d.doc.pageCount} pages · ${d.accepted} questions" +
                             if (d.pending > 0) " · ${d.pending} need review" else ""
@@ -363,9 +387,16 @@ private fun DocumentRow(
                     )
                     LockLabel(d.doc.locked)
                 }
-                if (d.doc.status != DocStatus.IMPORTING) {
+                if (!busy) {
                     LockSwitch(d.doc.locked, onLock)
-                    IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete PDF") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More for ${d.doc.displayName}") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Open PDF") }, onClick = { menu = false; onOpen() })
+                            DropdownMenuItem(text = { Text("Read again (newest reader)") }, onClick = { menu = false; onReread() })
+                            DropdownMenuItem(text = { Text("Delete PDF") }, onClick = { menu = false; onDelete() })
+                        }
+                    }
                 }
             }
             if (d.doc.status == DocStatus.IMPORTING) {
@@ -400,7 +431,7 @@ class ReviewViewModel(private val repo: ExamRepository, docId: Long) : ViewModel
 fun QuestionEntity.isUsable() = answerIndex != null && answerIndex in options.indices && options.size >= 2
 
 @Composable
-fun ReviewScreen(docId: Long, onBack: () -> Unit) {
+fun ReviewScreen(docId: Long, onBack: () -> Unit, onEdit: (Long) -> Unit, onOpenPdf: (Long, Int) -> Unit) {
     val vm = appViewModel { ReviewViewModel(it, docId) }
     val doc by vm.doc.collectAsStateWithLifecycle()
     val pending by vm.pending.collectAsStateWithLifecycle()
@@ -423,19 +454,28 @@ fun ReviewScreen(docId: Long, onBack: () -> Unit) {
             ) {
                 item {
                     Text(
-                        "These questions were read from the PDF but something looked off. Accept the ones that look right.",
+                        "These questions were read from the PDF but something looked off. Accept the ones that look " +
+                            "right, or tap Correct to fix the text, the options or the answer yourself.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                items(list, key = { it.id }) { q -> ReviewCard(q, onAccept = { vm.accept(q) }, onReject = { vm.reject(q) }) }
+                items(list, key = { it.id }) { q ->
+                    ReviewCard(
+                        q,
+                        onAccept = { vm.accept(q) },
+                        onReject = { vm.reject(q) },
+                        onEdit = { onEdit(q.id) },
+                        onOpenPdf = { onOpenPdf(q.documentId, q.page) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ReviewCard(q: QuestionEntity, onAccept: () -> Unit, onReject: () -> Unit) {
+private fun ReviewCard(q: QuestionEntity, onAccept: () -> Unit, onReject: () -> Unit, onEdit: () -> Unit, onOpenPdf: () -> Unit) {
     Card(Modifier.fillMaxWidth().widthIn(max = 900.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             q.flags.forEach {
@@ -449,11 +489,17 @@ private fun ReviewCard(q: QuestionEntity, onAccept: () -> Unit, onReject: () -> 
                 answerIndex = q.answerIndex,
                 reveal = q.answerIndex != null,
                 onChoose = null,
+                images = q.images,
             )
+            q.answerText?.let {
+                Text("The PDF's answer: “$it”", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = onOpenPdf, contentPadding = PaddingValues(0.dp)) { Text("See page ${q.page} of the PDF") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("Reject") }
+                OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) { Text("Correct") }
                 Button(onClick = onAccept, enabled = q.isUsable(), modifier = Modifier.weight(1f)) {
-                    Text(if (q.isUsable()) "Accept" else "Needs an answer")
+                    Text(if (q.isUsable()) "Accept" else "No answer")
                 }
             }
         }

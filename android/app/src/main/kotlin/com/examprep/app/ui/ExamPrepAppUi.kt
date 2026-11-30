@@ -7,6 +7,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.examprep.app.container
 import com.examprep.app.ui.common.LocalOpenExams
+import com.examprep.app.ui.common.LocalQuestionNav
+import com.examprep.app.ui.common.QuestionNav
+import com.examprep.app.ui.library.EditQuestionScreen
+import com.examprep.app.ui.pdf.PdfViewerScreen
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import com.examprep.app.ui.exams.ExamSetupScreen
 import com.examprep.app.ui.exams.ExamsScreen
 import com.examprep.app.ui.exams.FirstRunSetup
@@ -95,6 +101,11 @@ fun ExamPrepAppUi() {
 @Composable
 private fun MainApp() {
     val nav = rememberNavController()
+    val container = LocalContext.current.container
+    val debugRoute by container.debugRoute.collectAsStateWithLifecycle()
+    LaunchedEffect(debugRoute) {
+        debugRoute?.let { runCatching { nav.navigate(it) }; container.debugRoute.value = null }
+    }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val current = tabFor(route)
@@ -153,7 +164,16 @@ private fun MainApp() {
 
 @Composable
 private fun AppNavHost(nav: NavHostController) {
-    CompositionLocalProvider(LocalOpenExams provides { nav.navigate("exams") { launchSingleTop = true } }) {
+    val questionNav = remember(nav) {
+        QuestionNav(
+            edit = { id -> nav.navigate("edit/$id") },
+            openPdf = { docId, page -> nav.navigate("pdf/$docId?page=$page") },
+        )
+    }
+    CompositionLocalProvider(
+        LocalOpenExams provides { nav.navigate("exams") { launchSingleTop = true } },
+        LocalQuestionNav provides questionNav,
+    ) {
         AppRoutes(nav)
     }
 }
@@ -210,10 +230,29 @@ private fun AppRoutes(nav: NavHostController) {
                 folderId = e.arguments!!.getLong("id"),
                 onBack = { nav.popBackStack() },
                 onReview = { nav.navigate("review/$it") },
+                onOpenPdf = { nav.navigate("pdf/$it?page=1") },
             )
         }
         composable("review/{id}", idArg) { e ->
-            ReviewScreen(docId = e.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+            ReviewScreen(
+                docId = e.arguments!!.getLong("id"),
+                onBack = { nav.popBackStack() },
+                onEdit = { nav.navigate("edit/$it") },
+                onOpenPdf = { docId, page -> nav.navigate("pdf/$docId?page=$page") },
+            )
+        }
+        composable("edit/{id}", idArg) { e ->
+            EditQuestionScreen(
+                questionId = e.arguments!!.getLong("id"),
+                onBack = { nav.popBackStack() },
+                onOpenPdf = { docId, page -> nav.navigate("pdf/$docId?page=$page") },
+            )
+        }
+        composable(
+            "pdf/{id}?page={page}",
+            listOf(navArgument("id") { type = NavType.LongType }, navArgument("page") { type = NavType.IntType; defaultValue = 1 }),
+        ) { e ->
+            PdfViewerScreen(docId = e.arguments!!.getLong("id"), initialPage = e.arguments!!.getInt("page"), onBack = { nav.popBackStack() })
         }
     }
 }

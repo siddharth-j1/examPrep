@@ -4,7 +4,10 @@ import kotlinx.serialization.Serializable
 
 /**
  * One visual line of page text, in reading order.
- * [page] is 1-based; [y] is the top of the line as a fraction of page height (0 = top, 1 = bottom).
+ * [page] is 1-based; [y] is the top of the line as a fraction of page height (0 = top, 1 = bottom);
+ * [x0]..[x1] its horizontal extent as fractions of page width.
+ * A line with [image] set is a picture (that id in the extraction), placed where it sits in the
+ * reading order so the parser can attach it to the right question; its [text] is empty.
  */
 @Serializable
 data class TextLine(
@@ -12,6 +15,9 @@ data class TextLine(
     val y: Float,
     val text: String,
     val bold: Boolean = false,
+    val x0: Float = 0f,
+    val x1: Float = 1f,
+    val image: Int? = null,
 )
 
 @Serializable
@@ -26,6 +32,16 @@ data class ParsedQuestion(
     val sections: Map<String, String> = emptyMap(),
     /** Problems found by validation; a question with flags needs review before it is used. */
     val flags: List<String> = emptyList(),
+    /** Where the question starts on its page (0 = top, 1 = bottom), for attaching its images. */
+    val y: Float = 0f,
+    /** Tags from the PDF: "subject" (from headings), "topic", "chapter", "year"… */
+    val meta: Map<String, String> = emptyMap(),
+    /** The answer exactly as the PDF wrote it ("Correct Answer: Serum ceruloplasmin"), if any. */
+    val answerText: String? = null,
+    /** Pictures that belong to the question (ids of image lines in the input). */
+    val images: List<Int> = emptyList(),
+    /** Pictures inside the answer explanation. */
+    val explanationImages: List<Int> = emptyList(),
 )
 
 enum class QuestionStyle { HEADER, QDOT, BARE }

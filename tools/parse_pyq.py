@@ -1,9 +1,11 @@
-"""Prototype MCQ extractor for digital (text-layer) PYQ PDFs.
+"""First prototype MCQ extractor for digital (text-layer) PYQ PDFs.
 
-Reference implementation for the Android (Kotlin) parser and a generator of
-golden test fixtures. Run inside the `examprep` conda env:
+Legacy: the reference parser is now android/parser/.../McqParser.kt (structure
+and evidence based, see PLAN.md section 5). This script is kept to dump a PDF's
+lines as test fixtures (--dump-lines); its own parsing only handles the 2026
+layout. Run inside the `examprep` conda env:
 
-    conda run -n examprep python tools/parse_pyq.py NEETPG-2026.pdf -o out.json
+    conda run -n examprep python tools/parse_pyq.py NEETPG-2024.pdf --dump-lines lines.json
 """
 
 from __future__ import annotations

@@ -10,7 +10,7 @@ object LineCleaner {
     private const val EDGE_BOTTOM = 0.88f
 
     fun clean(lines: List<TextLine>, pageCount: Int): List<TextLine> {
-        val inBody = lines.filter { it.text.isNotBlank() && it.y >= TOP_BAND && it.y <= BOTTOM_BAND }
+        val inBody = lines.filter { it.image != null || (it.text.isNotBlank() && it.y >= TOP_BAND && it.y <= BOTTOM_BAND) }
         return dropRepeated(inBody, pageCount)
     }
 
@@ -22,6 +22,6 @@ object LineCleaner {
         fun key(l: TextLine) = l.text to (l.y * 50).roundToInt() // 2%-of-page height buckets
         val counts = lines.groupingBy(::key).eachCount()
         val limit = maxOf(3, pageCount / 3)
-        return lines.filter { (counts[key(it)] ?: 0) < limit || (it.y > EDGE_TOP && it.y < EDGE_BOTTOM) }
+        return lines.filter { it.image != null || (counts[key(it)] ?: 0) < limit || (it.y > EDGE_TOP && it.y < EDGE_BOTTOM) }
     }
 }

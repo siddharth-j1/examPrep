@@ -37,6 +37,7 @@ import com.examprep.app.data.formatScore
 import com.examprep.app.ui.common.AppScaffold
 import com.examprep.app.ui.common.ExplanationBlock
 import com.examprep.app.ui.common.QuestionBlock
+import com.examprep.app.ui.common.QuestionPlaceRow
 import com.examprep.app.ui.common.appViewModel
 import com.examprep.app.ui.common.formatDuration
 import com.examprep.app.ui.common.formatWhen
@@ -202,8 +203,10 @@ private fun ResultRow(item: ReviewItem, expanded: Boolean, onToggle: () -> Unit)
                     answerIndex = item.question.answerIndex,
                     reveal = true,
                     onChoose = null,
+                    images = item.question.images,
                 )
-                ExplanationBlock(item.question.sections)
+                ExplanationBlock(item.question.sections, images = item.question.explanationImages)
+                QuestionPlaceRow(item.question.id)
             }
         }
     }

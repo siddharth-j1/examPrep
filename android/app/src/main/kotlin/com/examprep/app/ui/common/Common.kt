@@ -147,10 +147,12 @@ fun QuestionBlock(
     reveal: Boolean,
     onChoose: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
+    images: List<String> = emptyList(),
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text(stem, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
+        if (stem.isNotEmpty()) Text(stem, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
+        QuestionImages(images)
         Spacer(Modifier.height(4.dp))
         options.forEachIndexed { i, text ->
             OptionCard(
@@ -208,7 +210,11 @@ private fun OptionCard(letter: String, text: String, state: OptionState, onClick
 
 /** Explanation sections from the PDF: final answer and quick recall first, the long parts collapsible. */
 @Composable
-fun ExplanationBlock(sections: Map<String, String>, modifier: Modifier = Modifier) {
+fun ExplanationBlock(sections: Map<String, String>, modifier: Modifier = Modifier, images: List<String> = emptyList()) {
+    if (sections.isEmpty() && images.isNotEmpty()) {
+        QuestionImages(images, modifier)
+        return
+    }
     if (sections.isEmpty()) {
         Text(
             "No explanation in the source PDF.",
@@ -223,6 +229,7 @@ fun ExplanationBlock(sections: Map<String, String>, modifier: Modifier = Modifie
     Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             shortFirst.forEach { key -> sections[key]?.let { SectionText(key, it) } }
+            QuestionImages(images)
             long.forEach { key ->
                 var open by rememberSaveable(key) { mutableStateOf(false) }
                 HorizontalDivider()
@@ -252,7 +259,11 @@ fun flagLabel(flag: String): String = when {
     flag == "answer_out_of_range" -> "Answer letter doesn't match the options"
     flag == "duplicate_options" -> "Two options are identical"
     flag == "empty_stem" -> "Question text missing"
-    flag == "mentions_image" -> "Refers to an image (images aren't imported yet)"
+    flag == "mentions_image" -> "Refers to a picture, but none was found in the PDF"
+    flag == "answer_unmatched" -> "The PDF's answer doesn't match any option"
+    flag == "answer_conflict" -> "The answer letter and the answer text disagree"
+    flag == "empty_option" -> "An option is empty"
+    flag == "user_flagged" -> "You flagged this question"
     flag.startsWith("option_count_") -> "${flag.removePrefix("option_count_")} options found"
     else -> flag
 }

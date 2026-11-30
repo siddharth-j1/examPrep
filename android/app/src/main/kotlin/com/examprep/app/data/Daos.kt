@@ -9,11 +9,12 @@ import kotlinx.coroutines.flow.Flow
 /**
  * Questions that may be served in the active exam: accepted, valid answer, imported, and not locked
  * at folder or PDF level. Every query using it takes an :examId parameter.
+ * A question's folder is the one the user filed it under, else its PDF's folder.
  */
 private const val POOL = """
     FROM questions q
     JOIN documents d ON q.documentId = d.id
-    JOIN folders f ON d.folderId = f.id
+    JOIN folders f ON f.id = COALESCE(q.folderId, d.folderId)
     WHERE f.examId = :examId AND q.status = 'ACCEPTED'
       AND q.answerIndex IS NOT NULL AND q.answerIndex < q.optionCount
       AND d.status = 'READY' AND d.locked = 0 AND f.locked = 0
@@ -27,7 +28,7 @@ private const val EXAM_ATTEMPTS = """
     FROM attempts a
     JOIN questions q ON a.questionId = q.id
     JOIN documents d ON q.documentId = d.id
-    JOIN folders f ON d.folderId = f.id
+    JOIN folders f ON f.id = COALESCE(q.folderId, d.folderId)
     WHERE f.examId = :examId
 """
 
@@ -72,7 +73,7 @@ interface FolderDao {
         SELECT f.*,
           (SELECT COUNT(*) FROM documents d WHERE d.folderId = f.id) AS docCount,
           (SELECT COUNT(*) FROM questions q JOIN documents d ON q.documentId = d.id
-             WHERE d.folderId = f.id AND q.status = 'ACCEPTED') AS questionCount
+             WHERE COALESCE(q.folderId, d.folderId) = f.id AND q.status = 'ACCEPTED') AS questionCount
         FROM folders f WHERE f.examId = :examId ORDER BY f.name COLLATE NOCASE
         """,
     )
@@ -92,6 +93,9 @@ interface FolderDao {
 
     @Query("DELETE FROM folders WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM folders WHERE examId = :examId ORDER BY name COLLATE NOCASE")
+    fun observeForExam(examId: Long): Flow<List<FolderEntity>>
 }
 
 @Dao
@@ -112,6 +116,9 @@ interface DocumentDao {
     @Query("SELECT * FROM documents WHERE id = :id")
     fun observe(id: Long): Flow<DocumentEntity?>
 
+    @Query("SELECT * FROM documents WHERE id = :id")
+    suspend fun get(id: Long): DocumentEntity?
+
     @Query("SELECT * FROM documents WHERE folderId = :folderId")
     suspend fun forFolder(folderId: Long): List<DocumentEntity>
 
@@ -128,7 +135,15 @@ interface DocumentDao {
     @Query("UPDATE documents SET status = :status, pageCount = :pageCount, error = :error WHERE id = :id")
     suspend fun setStatus(id: Long, status: String, pageCount: Int, error: String?)
 
-    @Query("UPDATE documents SET status = 'FAILED', error = :error WHERE status = 'IMPORTING'")
+    /** Reads cut short by the app being closed: a new PDF failed; a re-read PDF keeps the questions it had. */
+    @Query(
+        """
+        UPDATE documents SET
+          status = CASE WHEN EXISTS (SELECT 1 FROM questions q WHERE q.documentId = documents.id) THEN 'READY' ELSE 'FAILED' END,
+          error = CASE WHEN EXISTS (SELECT 1 FROM questions q WHERE q.documentId = documents.id) THEN NULL ELSE :error END
+        WHERE status = 'IMPORTING'
+        """,
+    )
     suspend fun failInterrupted(error: String)
 
     @Query("UPDATE documents SET locked = :locked WHERE id = :id")
@@ -176,7 +191,7 @@ interface QuestionDao {
         SELECT q.*, d.displayName AS docName, f.name AS folderName, (f.locked OR d.locked) AS locked
         FROM questions q
         JOIN documents d ON q.documentId = d.id
-        JOIN folders f ON d.folderId = f.id
+        JOIN folders f ON f.id = COALESCE(q.folderId, d.folderId)
         WHERE f.examId = :examId AND q.status = 'ACCEPTED' AND d.status = 'READY' AND $MATCHES
         LIMIT 1000
         """,
@@ -194,6 +209,49 @@ interface QuestionDao {
 
     @Query("UPDATE questions SET status = :status WHERE id = :id")
     suspend fun setStatus(id: Long, status: String)
+
+    @Update
+    suspend fun update(q: QuestionEntity)
+
+    @Update
+    suspend fun updateAll(qs: List<QuestionEntity>)
+
+    @Query("DELETE FROM questions WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("SELECT * FROM questions WHERE id = :id")
+    suspend fun get(id: Long): QuestionEntity?
+
+    /** A question with its PDF and the folder it is filed under. */
+    @Query(
+        """
+        SELECT q.*, d.displayName AS docName, d.fileName AS docFileName, d.folderId AS docFolderId,
+          f.id AS placeFolderId, f.name AS placeFolderName
+        FROM questions q
+        JOIN documents d ON q.documentId = d.id
+        JOIN folders f ON f.id = COALESCE(q.folderId, d.folderId)
+        WHERE q.id = :id
+        """,
+    )
+    fun observeDetail(id: Long): Flow<QuestionDetail?>
+
+    /** File a question under another subject folder (null = back to its PDF's folder) and topic. */
+    @Query("UPDATE questions SET folderId = :folderId, topic = :topic WHERE id = :id")
+    suspend fun refile(id: Long, folderId: Long?, topic: String?)
+
+    /** Questions filed under a folder that is being deleted go back to their PDF's folder. */
+    @Query("UPDATE questions SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolder(folderId: Long)
+
+    /** Every topic tag used in the exam, for suggestions. */
+    @Query(
+        """
+        SELECT DISTINCT q.topic FROM questions q JOIN documents d ON q.documentId = d.id
+        JOIN folders f ON f.id = COALESCE(q.folderId, d.folderId)
+        WHERE f.examId = :examId AND q.topic IS NOT NULL AND q.topic != '' ORDER BY q.topic COLLATE NOCASE
+        """,
+    )
+    fun topics(examId: Long): Flow<List<String>>
 
     /** Accept every pending question in a PDF that has a usable answer. */
     @Query(

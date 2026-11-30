@@ -104,16 +104,35 @@ examPrep/
 
 ---
 
-## 5. Parser design (Kotlin, same logic as `tools/parse_pyq.py`)
+## 5. Parser design (structure and evidence, v0.3.0)
 
-1. **Read text:** for each page, lines with height position, bold flag and rotation. Drop rotated or transparent text (watermarks) and running headers/footers (same text at the same height on many pages).
-2. **Detect the question style** this document uses: `QUESTION 01 / 35`, `Q1.` or bare `1.`. Only split on that style, so numbered lists inside explanations don't start fake questions.
-3. **Read in order:** stem → options (A–E, in sequence) → answer → named sections (Concept / Explanation / Final Answer / Quick recall / Ref).
-4. **Answer sources:** inline (`Correct answer: (B)`, `Ans: b`) ✅. An answer-key table at the end (`1-b 2-c`) is next. Bold or ticked option later.
-5. **Check and flag:** 2–5 options, answer within range, no duplicate options, mentions an image.
-6. Flagged questions go to the review screen. With an API key there's a **Fix with AI** button that sends only that question's text.
+`android/parser/…/McqParser.kt` is the reference. `tools/parse_pyq.py` is the first prototype, kept for line dumps (test fixtures). The parser doesn't have one rule per PDF layout: it reads the document's own structure and weighs evidence.
 
-Each new PDF format gets a small rule plus a sample PDF and its expected output, so the parser improves with every source.
+1. **Read text** (`PdfLineExtractor`): lines with position, bold and horizontal extent. Rotated and faint text (watermarks) are dropped. Pictures are recorded where they are drawn; logos repeated on many pages, tiny icons and full-page backgrounds are skipped, and tiled pictures are merged.
+2. **Reading order** (`ReadingOrder`): two-column pages are detected from the page itself (an empty gutter with wrapped text on both sides over a tall stretch) and read left column first. Option grids `(a) X   (b) Y` stay row by row.
+3. **Clean** (`LineCleaner`, `TextNormalizer`): running headers/footers go; invisible characters (zero-width spaces) go; look-alikes are folded (full-width letters, ligatures, ① → (1)). This is not full NFKC, which would turn 10⁹/L into 109/L.
+4. **Markers and runs:** every line-start counter (`Q.12.`, `QUESTION 3 / 40`, `12.`, `(b)`, `C.`, `3)`, `(iv)`, `Option B:`) is a marker. Markers written the same way form a family. A family counting up is a run:
+   - a run with other runs nested between its members numbers questions;
+   - a run from 1/A with nothing nested is a list (options, statements in a stem, points in an explanation).
+   - Options written on one line, even after the stem, are split first.
+5. **Question numbering by fit:** a small dynamic program picks, within each numeric family, the markers that best explain the document. It rewards one option list after each question and numbers that count up (or restart at 1), and penalises a list item whose next item comes before any options. A stray `1.` inside an explanation, or numbered statements, stay text. `Q.` numbering is always used.
+6. **Options:** in the document's option style (letters / numbers / roman), the last list before the answer or explanation begins. Earlier lists (statements) stay in the stem; later ones (explanation points) stay in the explanation. The last option takes a following line only if it's clearly a continuation (lower-case start, unfinished phrase, or a wrapped line).
+7. **Everything else is classified:**
+   - answer lines (also `Answer:` with the answer on the next line);
+   - sections (Concept / Explanation / Solution / Ref / Final answer / Quick recall / Key points…);
+   - metadata (`Topic:`, `Subject:`, `Chapter 3`…) and subject headings (short, isolated lines that carry over to later questions);
+   - answer-key tables, horizontal (`1-b 2-c 3-a`) or vertical, per chapter or at the end;
+   - pictures, attached where they sit in reading order (also on the next page).
+   - Whether `Topic:` lines come before or after their question is decided from the document. Unlabelled text after answers counts as an explanation only if the document does it regularly, so a closing advert isn't one.
+8. **Answer from evidence:**
+   - the answer's text, fuzzy-matched to the options (case, punctuation and typos like "hemoglobinemia" for "methemoglobinemia");
+   - a letter or number, cross-checked with any text after it;
+   - a key table;
+   - a single bold option.
+   - "Correct Answer: EMLA…" is text, not option E.
+9. **Flags, never guesses:** conflicting or unmatched answers, duplicate options, option count outside 2–6, empty stem or option, a mention of a picture with none found. Flagged questions wait in Review, where they can be corrected by hand.
+
+Tests: the 2026 golden (35/35, unchanged since the prototype), the 2024 PDF (40/40; Q28 is flagged because the PDF itself has two identical options and an answer that isn't among them), and synthetic layouts (inline options, statements, key tables, unnumbered questions, two columns, option grids, pictures…).
 
 ---
 
@@ -238,7 +257,7 @@ Each new PDF format gets a small rule plus a sample PDF and its expected output,
 |---|---|---|
 | **0. Extraction test** | ✅ Done for `NEETPG-2026.pdf` (35/35) | — |
 | **1. MVP** | ✅ Gradle project; Kotlin parser + tests; import PDF → parse → review; folders + lock; quick question + meter; test mode + results | 100% |
-| **2. More sources** | ✅ topic search (FTS4 + porter stemming + medical related terms) · "Open with / Share to ExamPrep" for PDFs from Telegram or WhatsApp, other question formats, answer-key tables, ML Kit OCR for scans, figure crops for image questions, subject tagging, duplicate detection, editing questions in review, backup/restore | 100% |
+| **2. More sources** | ✅ topic search (FTS4 + porter stemming + medical related terms) · ✅ other question formats (structure-based parser) · ✅ answer-key tables · ✅ figure crops for image questions · ✅ subject/topic tagging (from the PDF, and by hand) · ✅ editing questions in review · ✅ PDF viewer · ✅ multi-file import · "Open with / Share to ExamPrep" for PDFs from Telegram or WhatsApp, ML Kit OCR for scans, duplicate detection, backup/restore | 100% |
 | **3. Learning loop** | ✅ topic tests · ✅ pause/resume tests · ✅ Reports (score trend, activity heatmap, accuracy by folder, test history) · Mistake notebook, FSRS, tier-0 mistake cards, Sure/50-50/Guess tap | 100% |
 | **3b. AI questions from textbooks** | ✅ E1/E2 experiments + checks in `AiMcq.kt` (tests pass) · question-bank import from laptop · textbook/notes import as passages · phone runtime (JNI llama.cpp) + model download for ≥ 6 GB devices · review queue for AI questions | Offline (laptop or ≥ 6 GB device), cloud optional |
 | **4. AI** | On-device model download + overnight card queue (tier 1, §6b); Settings + API keys; Fix with AI, explanations, AI-written questions (checked), summaries | Offline first, cloud optional |
@@ -255,7 +274,7 @@ Each new PDF format gets a small rule plus a sample PDF and its expected output,
   - PDF line breaks inside explanations (fixed with display reflow).
 - Known gaps:
   - ~~A running test is lost if Android kills the app mid-test~~ (fixed: tests save every change and resume).
-  - The review screen can accept/reject but not edit.
+  - ~~The review screen can accept/reject but not edit~~ (v0.3.0: questions can be corrected).
   - The system file picker on this realme phone ignores *automated* taps, so testing uses a debug-only import hook (§13). Real finger taps work.
 
 ---
@@ -334,6 +353,32 @@ The app isn't tied to NEET-PG. Everything belongs to an **exam**, and the whole 
 - **Tested on the Narzo (shrunk test copy, then removed):** first launch → INI-CET with 19 folders; import into it; a −⅓ test scoring −0.33/10; added NEET-PG; switched both ways; copied a folder across; NEET-PG's Reports stayed empty.
 - **Later:** NEET-PG's locked timed sections; one combined report across exams; backup/export per exam.
 
+## 15. PDFs, pictures and corrections (v0.3.0)
+
+Prompted by the 2024 PYQ PDF: all 40 of its questions were flagged under the v0.2 parser.
+- **Causes:**
+  - options numbered `1.`–`4.` with zero-width spaces after the numbers;
+  - answers written as option text, with case differences and a typo;
+  - `Correct Answer: EMLA…` read as option E;
+  - `Topic:` lines and subject headings;
+  - pictures between stem and options, sometimes on the next page.
+- **Parser:** rewritten around structure and evidence (§5). 2024: 40/40 parsed, 38 accepted. The other two are flagged truthfully: Q28 is wrong in the PDF, and Q20 refers to a picture the PDF doesn't contain. 2026 golden unchanged.
+- **Pictures:** the picture's area of the page is rendered with Android's PdfRenderer, so arrows and labels drawn over it are kept. Saved as JPEGs under `filesDir/images/<docId>/` (18 pictures ≈ 1 MB). Shown between stem and options (practice, tests, results, search, review, editor) and in explanations; tap to zoom.
+- **PDF viewer:** a document row opens the PDF in the app (pages rendered on demand, a 6-page cache, go to page, tap a page to zoom). "See in PDF (page N)" from any question.
+- **Multi-file import:** pick several PDFs at once. All are copied in immediately and listed as "Waiting to be read…", then read one at a time (a lock keeps 4 GB phones from running two at once).
+- **Correcting questions:** an editor for the question text, options (add/remove), the correct answer, and subject/topic. It shows the PDF's own answer and a link to its page. A saved correction goes into practice when complete and survives re-reading the PDF.
+- **Subject and topic by hand:**
+  - Every question shows "Subject · Topic". Tap it to move the question to another subject folder (or a new one) and set its topic (existing or new). The PDF's own subject/topic is offered as a suggestion.
+  - **Flag for review** takes a question out of practice.
+  - Pool, tests, folder counts and accuracy by subject follow the folder a question is filed under (`COALESCE(q.folderId, d.folderId)`). Topic search indexes the topic, and topic-tagged questions rank first.
+- **Read again (newest reader):** re-parses a PDF in place. Questions are matched by number and text, so IDs, answer history, filing and corrections are kept. If reading fails, the old questions stay.
+- **Data:** DB v4 adds to `questions`:
+  - `images`, `explanationImages`, `meta`, `answerText`, `topic`, `folderId`, `edited`;
+  - the FTS index is rebuilt with `topic`.
+  - Migration 3→4 only adds columns. It was dry-run on a copy of the phone DB, then run on the Narzo: 75 questions and 51 answers before and after, same question IDs.
+- **Checked on the Narzo:** 2024 re-read in ~18 s with 18/18 pictures; the R8 build (`.rtest`) gives identical results.
+- **Not checked:** the new screens by eye, because the phone was locked.
+
 ---
 
 ## 13. Developer notes
@@ -352,12 +397,20 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 # Debug builds only: import without the file picker
 adb push ../NEETPG-2026.pdf /sdcard/Android/data/com.examprep.app/files/
 adb shell am start -n com.examprep.app/.MainActivity --es debug_import NEETPG-2026.pdf --es folder "'PYQ 2026'"
-adb logcat -s ExamPrepImport     # one line per import: pages, style, questions, flagged, sections, time
+adb logcat -s ExamPrepImport     # one line per import: pages, pictures, style, questions, flagged, sections, time
+
+# Debug builds only: re-read an imported PDF with the current parser (keeps history), or open a screen
+adb shell am start -S -n com.examprep.app/.MainActivity --es debug_reread "NEETPG-2024.pdf"
+adb shell am start -S -n com.examprep.app/.MainActivity --es debug_route "review/2"   # also edit/<qid>, pdf/<docId>?page=N
+
+# 2024 fixture (line dump only; the expectations live in ParserRobustnessTest)
+~/miniconda3/envs/examprep/bin/python tools/parse_pyq.py NEETPG-2024.pdf \
+  --dump-lines android/parser/src/test/resources/fixtures/neetpg2024.lines.json
 ```
 
 - Toolchain: AGP 9.5.3, Gradle 9.9.3, Kotlin 2.4.21, KSP 2.3.14, Compose BOM 2026.11.01, Room 2.8.5, PdfBox-Android 2.0.27.0. compileSdk 37.1 (Compose 1.13 needs it), minSdk 26, JDK 17.
 - Fixtures contain copyrighted PDF text and are git-ignored. Don't publish them.
-- Keep `tools/parse_pyq.py` and `parser/…/McqParser.kt` in step. The parity test fails if they drift.
+- `McqParser.kt` is the reference parser; `tools/parse_pyq.py` is the old prototype and only dumps lines now. The 2026 golden (from the prototype) and the 2024 expectations must keep passing.
 - On ColorOS the debug import shortcut only works on a fresh start: use `am start -S …`. Sent to an already-running app, the intent doesn't reach it.
 - Shrunk-build check without touching the installed app: `./gradlew :app:assembleReleaseTest` installs as `com.examprep.app.rtest`, next to the real app. Uninstall it afterwards.
 - Release: bump `versionCode`/`versionName`, run `./gradlew :app:assembleRelease` (signed with `android/signing/`, git-ignored), copy the APK to `apk/ExamPrep-v<ver>.apk` with its `.sha256`, update `index.html` (version, size, SHA-256, links), then add a GitHub Release.

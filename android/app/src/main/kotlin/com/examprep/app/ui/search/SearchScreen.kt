@@ -54,6 +54,7 @@ import com.examprep.app.ui.common.AppScaffold
 import com.examprep.app.ui.common.EmptyState
 import com.examprep.app.ui.common.ExplanationBlock
 import com.examprep.app.ui.common.QuestionBlock
+import com.examprep.app.ui.common.QuestionPlaceRow
 import com.examprep.app.ui.common.appViewModel
 import com.examprep.parser.TopicSearch
 import kotlinx.coroutines.Job
@@ -247,7 +248,7 @@ private fun HitCard(hit: SearchHit, prefixes: List<String>, expanded: Boolean, o
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (hit.locked) Icon(Icons.Filled.Lock, "Locked", Modifier.padding(end = 4.dp).height(14.dp), tint = MaterialTheme.colorScheme.tertiary)
                 Text(
-                    "${hit.folderName} · ${hit.docName.removeSuffix(".pdf")} · Q${q.number}",
+                    "${hit.folderName}${q.topic?.let { " · $it" } ?: ""} · ${hit.docName.removeSuffix(".pdf")} · Q${q.number}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -270,8 +271,10 @@ private fun HitCard(hit: SearchHit, prefixes: List<String>, expanded: Boolean, o
                     answerIndex = q.answerIndex,
                     reveal = true,
                     onChoose = null,
+                    images = q.images,
                 )
-                ExplanationBlock(q.sections)
+                ExplanationBlock(q.sections, images = q.explanationImages)
+                QuestionPlaceRow(q.id)
             }
         }
     }

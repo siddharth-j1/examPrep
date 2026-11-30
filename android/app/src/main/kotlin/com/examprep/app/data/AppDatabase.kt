@@ -23,7 +23,7 @@ import kotlinx.serialization.json.Json
         QuestionFts::class,
         ExamEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -43,8 +43,47 @@ abstract class AppDatabase : RoomDatabase() {
                         db.execSQL("PRAGMA foreign_keys = ON") // deleting a folder cascades to its PDFs and questions
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
+
+        /**
+         * v4: question pictures, PDF tags (subject/topic…), the PDF's own answer text, user filing
+         * (folder + topic) and edits. Only columns are added; the search index is rebuilt with the
+         * topic in it. SQL copied from schemas/4.json.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "ALTER TABLE `questions` ADD COLUMN `images` TEXT NOT NULL DEFAULT '[]'",
+                    "ALTER TABLE `questions` ADD COLUMN `explanationImages` TEXT NOT NULL DEFAULT '[]'",
+                    "ALTER TABLE `questions` ADD COLUMN `meta` TEXT NOT NULL DEFAULT '{}'",
+                    "ALTER TABLE `questions` ADD COLUMN `answerText` TEXT",
+                    "ALTER TABLE `questions` ADD COLUMN `topic` TEXT",
+                    "ALTER TABLE `questions` ADD COLUMN `folderId` INTEGER",
+                    "ALTER TABLE `questions` ADD COLUMN `edited` INTEGER NOT NULL DEFAULT 0",
+                    "CREATE INDEX IF NOT EXISTS `index_questions_folderId` ON `questions` (`folderId`)",
+
+                    "DROP TRIGGER IF EXISTS room_fts_content_sync_questions_fts_BEFORE_UPDATE",
+                    "DROP TRIGGER IF EXISTS room_fts_content_sync_questions_fts_BEFORE_DELETE",
+                    "DROP TRIGGER IF EXISTS room_fts_content_sync_questions_fts_AFTER_UPDATE",
+                    "DROP TRIGGER IF EXISTS room_fts_content_sync_questions_fts_AFTER_INSERT",
+                    "DROP TABLE IF EXISTS `questions_fts`",
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `questions_fts` USING FTS4(`stem` TEXT NOT NULL, `options` TEXT NOT NULL, " +
+                        "`sections` TEXT NOT NULL, `topic` TEXT, tokenize=porter, content=`questions`)",
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_questions_fts_BEFORE_UPDATE BEFORE UPDATE ON `questions` " +
+                        "BEGIN DELETE FROM `questions_fts` WHERE `docid`=OLD.`rowid`; END",
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_questions_fts_BEFORE_DELETE BEFORE DELETE ON `questions` " +
+                        "BEGIN DELETE FROM `questions_fts` WHERE `docid`=OLD.`rowid`; END",
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_questions_fts_AFTER_UPDATE AFTER UPDATE ON `questions` " +
+                        "BEGIN INSERT INTO `questions_fts`(`docid`, `stem`, `options`, `sections`, `topic`) " +
+                        "VALUES (NEW.`rowid`, NEW.`stem`, NEW.`options`, NEW.`sections`, NEW.`topic`); END",
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_questions_fts_AFTER_INSERT AFTER INSERT ON `questions` " +
+                        "BEGIN INSERT INTO `questions_fts`(`docid`, `stem`, `options`, `sections`, `topic`) " +
+                        "VALUES (NEW.`rowid`, NEW.`stem`, NEW.`options`, NEW.`sections`, NEW.`topic`); END",
+                    "INSERT INTO `questions_fts`(`questions_fts`) VALUES ('rebuild')",
+                ).forEach(db::execSQL)
+            }
+        }
 
         /**
          * v3: exams. Existing folders and tests move into a "NEET-PG" exam (id 1); test marks become

@@ -8,8 +8,11 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.room.withTransaction
 import com.examprep.app.pdf.PdfLineExtractor
+import com.examprep.app.pdf.PdfPages
+import com.examprep.parser.Fuzzy
 import com.examprep.parser.LineCleaner
 import com.examprep.parser.McqParser
+import com.examprep.parser.ParsedQuestion
 import com.examprep.parser.TopicSearch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +34,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
@@ -53,6 +58,17 @@ class ExamRepository(
     private val scope: CoroutineScope,
 ) {
     private val pdfDir = File(app.filesDir, "pdfs").apply { mkdirs() }
+    private val imageDir = File(app.filesDir, "images").apply { mkdirs() }
+
+    /** Reading a PDF is heavy; on a 4 GB phone they are read one at a time. */
+    private val readLock = Mutex()
+
+    fun pdfFile(doc: DocumentEntity): File = File(pdfDir, doc.fileName)
+    fun pdfFile(fileName: String): File = File(pdfDir, fileName)
+
+    /** A question picture's file ("12/img_3.jpg" → filesDir/images/12/img_3.jpg). */
+    fun imageFile(path: String): File = File(imageDir, path)
+    private fun docImageDir(docId: Long) = File(imageDir, docId.toString())
     private val prefs = app.getSharedPreferences("examprep", Context.MODE_PRIVATE)
 
     /** An import that was running when the app was killed will never finish: mark it failed. Imports wait for this. */
@@ -115,7 +131,7 @@ class ExamRepository(
             db.sessions().deleteForExam(id)
             db.exams().delete(id) // cascades: folders → documents → questions → attempts
         }
-        docs.forEach { File(pdfDir, it.fileName).delete() }
+        docs.forEach { File(pdfDir, it.fileName).delete(); docImageDir(it.id).deleteRecursively() }
     }
 
     /**
@@ -131,7 +147,14 @@ class ExamRepository(
                 val newFile = "${UUID.randomUUID()}.pdf"
                 File(pdfDir, doc.fileName).takeIf { it.exists() }?.copyTo(File(pdfDir, newFile))
                 val newDoc = db.documents().insert(doc.copy(id = 0, folderId = newFolder, fileName = newFile, importedAt = System.currentTimeMillis()))
-                db.questions().insertAll(db.questions().forDocument(doc.id).map { it.copy(id = 0, documentId = newDoc) })
+                docImageDir(doc.id).takeIf { it.exists() }?.copyRecursively(docImageDir(newDoc), overwrite = true)
+                fun moved(paths: List<String>) = paths.map { "$newDoc/" + it.substringAfter('/') }
+                db.questions().insertAll(
+                    db.questions().forDocument(doc.id).map {
+                        // Filing under another folder only means something inside the original exam.
+                        it.copy(id = 0, documentId = newDoc, folderId = null, images = moved(it.images), explanationImages = moved(it.explanationImages))
+                    },
+                )
             }
         }
         val examName = db.exams().get(toExamId)?.name ?: "the other exam"
@@ -146,9 +169,14 @@ class ExamRepository(
 
     suspend fun deleteFolder(id: Long) {
         val docs = db.documents().forFolder(id)
-        db.folders().delete(id) // cascades to documents → questions → attempts
-        docs.forEach { File(pdfDir, it.fileName).delete() }
+        db.withTransaction {
+            db.questions().clearFolder(id) // questions filed here go back to their own PDF's folder
+            db.folders().delete(id) // cascades to documents → questions → attempts
+        }
+        docs.forEach { File(pdfDir, it.fileName).delete(); docImageDir(it.id).deleteRecursively() }
     }
+
+    fun examFolders(): Flow<List<FolderEntity>> = activeId.flatMapLatest { db.folders().observeForExam(it) }
 
     // ======================= documents =======================
     fun documents(folderId: Long): Flow<List<DocumentWithCounts>> = db.documents().observeForFolder(folderId)
@@ -158,15 +186,20 @@ class ExamRepository(
     suspend fun deleteDocument(doc: DocumentEntity) {
         db.documents().delete(doc.id)
         File(pdfDir, doc.fileName).delete()
+        docImageDir(doc.id).deleteRecursively()
     }
 
-    /** Copies the PDF into app storage and parses it in the background (survives leaving the screen). */
-    fun startImport(folderId: Long, uri: Uri) {
+    /**
+     * Imports PDFs in the background (survives leaving the screen). Every file is copied into app
+     * storage straight away, so all of them show up at once; then they are read one at a time.
+     */
+    fun startImports(folderId: Long, uris: List<Uri>) {
         scope.launch {
-            val name = withContext(Dispatchers.IO) { displayName(uri) } ?: "document.pdf"
-            importPdf(folderId, name) {
-                app.contentResolver.openInputStream(uri) ?: error("Can't open the selected file")
+            val copied = uris.mapNotNull { uri ->
+                val name = withContext(Dispatchers.IO) { displayName(uri) } ?: "document.pdf"
+                copyIn(folderId, name) { app.contentResolver.openInputStream(uri) ?: error("Can't open the selected file") }
             }
+            copied.forEach { (docId, name) -> read(docId, name, reread = false) }
         }
     }
 
@@ -176,13 +209,28 @@ class ExamRepository(
      */
     fun debugImport(file: File, folderName: String) {
         scope.launch {
+            // A fresh test install has no exam yet (setup is done on screen): use a default one.
+            if (exams.filterNotNull().first().isEmpty()) createExam(ExamPreset.NEET_PG.toExam(), emptyList())
             val examId = examId()
             val folderId = db.folders().idByName(examId, folderName) ?: createFolder(folderName)
             importPdf(folderId, file.name) { file.inputStream() }
         }
     }
 
-    private suspend fun importPdf(folderId: Long, name: String, open: () -> InputStream) = withContext(Dispatchers.IO) {
+    /** Debug builds only (see MainActivity): re-read the active exam's PDFs named [displayName]. */
+    fun debugReread(displayName: String) {
+        scope.launch {
+            startupCleanup.join()
+            db.documents().forExam(examId()).filter { it.displayName == displayName && it.status == DocStatus.READY }.forEach { reread(it.id) }
+        }
+    }
+
+    private suspend fun importPdf(folderId: Long, name: String, open: () -> InputStream) {
+        copyIn(folderId, name, open)?.let { (docId, n) -> read(docId, n, reread = false) }
+    }
+
+    /** Copies a PDF into app storage as a new document waiting to be read; null if it's a duplicate or unreadable. */
+    private suspend fun copyIn(folderId: Long, name: String, open: () -> InputStream): Pair<Long, String>? = withContext(Dispatchers.IO) {
         startupCleanup.join()
         val fileName = "${UUID.randomUUID()}.pdf"
         val file = File(pdfDir, fileName)
@@ -193,63 +241,157 @@ class ExamRepository(
                 db.documents().delete(docId)
                 file.delete()
                 _messages.tryEmit("\"$name\" is already in this folder")
-                return@withContext
+                return@withContext null
             }
             db.documents().setSha(docId, sha)
-
-            val started = System.currentTimeMillis()
-            val extraction = PdfLineExtractor.extract(file) { page, pages ->
-                _importProgress.update { it + (docId to ImportProgress(page, pages)) }
-            }
-            val pages = extraction.pageCount
-            if (extraction.lines.isEmpty()) {
-                fail(docId, pages, "No text found. This looks like a scanned PDF; scanned PDFs need OCR, which comes in a later version.")
-                return@withContext
-            }
-            val result = McqParser.parse(LineCleaner.clean(extraction.lines, pages))
-            val questions = result.questions.map { q ->
-                QuestionEntity(
-                    documentId = docId,
-                    number = q.number,
-                    page = q.page,
-                    stem = q.stem,
-                    options = q.options,
-                    answerIndex = q.answerIndex,
-                    sections = q.sections,
-                    flags = q.flags,
-                    status = if (q.flags.isEmpty()) QStatus.ACCEPTED else QStatus.PENDING,
-                )
-            }
-            Log.i(
-                TAG,
-                "Imported \"$name\": pages=$pages lines=${extraction.lines.size} style=${result.style} " +
-                    "questions=${questions.size} flagged=${questions.count { it.flags.isNotEmpty() }} " +
-                    "sections=${questions.flatMap { it.sections.keys }.groupingBy { it }.eachCount()} " +
-                    "in ${System.currentTimeMillis() - started} ms",
-            )
-            if (questions.isEmpty()) {
-                fail(docId, pages, "No MCQs recognised. This PDF's question format isn't supported yet.")
-                return@withContext
-            }
-            db.withTransaction {
-                db.questions().insertAll(questions)
-                db.documents().setStatus(docId, DocStatus.READY, pages, null)
-            }
-            val flagged = questions.count { it.flags.isNotEmpty() }
-            _messages.tryEmit(
-                "\"$name\": ${questions.size} questions" + if (flagged > 0) ", $flagged need review" else "",
-            )
+            docId to name
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) { // includes Errors from PDF parsing; never crash the app over one PDF
-            Log.e(TAG, "Import failed for $name", e)
-            fail(docId, 0, "Couldn't read this PDF (${e.javaClass.simpleName}: ${e.message})")
-        } finally {
-            _importProgress.update { it - docId }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Copy failed for $name", e)
+            fail(docId, 0, "Couldn't copy this PDF (${e.javaClass.simpleName}: ${e.message})")
+            null
         }
     }
 
-    private suspend fun fail(docId: Long, pages: Int, message: String) {
+    /**
+     * Reads the PDF again with the current parser. Questions are matched to the ones already there
+     * (by number and text), so answer history is kept; questions you corrected stay as you left them.
+     */
+    fun reread(docId: Long) {
+        scope.launch {
+            val doc = db.documents().get(docId) ?: return@launch
+            db.documents().setStatus(docId, DocStatus.IMPORTING, doc.pageCount, null)
+            read(docId, doc.displayName, reread = true)
+        }
+    }
+
+    /** Extracts, parses and stores one PDF's questions and pictures. */
+    private suspend fun read(docId: Long, name: String, reread: Boolean) = readLock.withLock {
+        withContext(Dispatchers.IO) {
+            val doc = db.documents().get(docId) ?: return@withContext
+            val file = pdfFile(doc)
+            try {
+                val started = System.currentTimeMillis()
+                val extraction = PdfLineExtractor.extract(file) { page, pages ->
+                    _importProgress.update { it + (docId to ImportProgress(page, pages)) }
+                }
+                val pages = extraction.pageCount
+                if (extraction.lines.none { it.image == null }) {
+                    fail(docId, pages, "No text found. This looks like a scanned PDF; scanned PDFs need OCR, which comes in a later version.", keepQuestions = reread)
+                    return@withContext
+                }
+                val result = McqParser.parse(LineCleaner.clean(extraction.lines, pages))
+
+                // Pictures: only the ones a question uses are saved.
+                val used = result.questions.flatMap { it.images + it.explanationImages }.toSet()
+                val dir = docImageDir(docId)
+                dir.deleteRecursively()
+                val crops = PdfPages.cropImages(file, extraction.images.filter { it.id in used }, dir)
+                val fresh = result.questions.map { toEntity(docId, it, crops) }
+                Log.i(
+                    TAG,
+                    "Read \"$name\": pages=$pages lines=${extraction.lines.size} pictures=${crops.size}/${extraction.images.size} " +
+                        "style=${result.style} questions=${fresh.size} flagged=${fresh.count { it.flags.isNotEmpty() }} " +
+                        "sections=${fresh.flatMap { it.sections.keys }.groupingBy { it }.eachCount()} in ${System.currentTimeMillis() - started} ms",
+                )
+                if (fresh.isEmpty()) {
+                    fail(docId, pages, "No MCQs recognised. This PDF's question format isn't supported yet.", keepQuestions = reread)
+                    return@withContext
+                }
+                val stats = db.withTransaction {
+                    val stats = store(docId, fresh)
+                    db.documents().setStatus(docId, DocStatus.READY, pages, null)
+                    stats
+                }
+                val flagged = fresh.count { it.flags.isNotEmpty() }
+                _messages.tryEmit(
+                    "\"$name\": ${fresh.size} questions" + (if (flagged > 0) ", $flagged need review" else "") +
+                        (if (reread && stats.kept > 0) " · ${stats.kept} you corrected were kept" else ""),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) { // includes Errors from PDF parsing; never crash the app over one PDF
+                Log.e(TAG, "Reading failed for $name", e)
+                fail(docId, 0, "Couldn't read this PDF (${e.javaClass.simpleName}: ${e.message})", keepQuestions = reread)
+            } finally {
+                _importProgress.update { it - docId }
+            }
+        }
+    }
+
+    private fun toEntity(docId: Long, q: ParsedQuestion, crops: Map<Int, File>): QuestionEntity {
+        fun paths(ids: List<Int>) = ids.mapNotNull { id -> crops[id]?.let { "$docId/${it.name}" } }
+        val images = paths(q.images)
+        // A picture was found but couldn't be saved: the question still needs one.
+        val flags = if (q.images.isNotEmpty() && images.isEmpty() && "mentions_image" !in q.flags) q.flags + "mentions_image" else q.flags
+        return QuestionEntity(
+            documentId = docId,
+            number = q.number,
+            page = q.page,
+            stem = q.stem,
+            options = q.options,
+            answerIndex = q.answerIndex,
+            sections = q.sections,
+            flags = flags,
+            status = if (flags.isEmpty()) QStatus.ACCEPTED else QStatus.PENDING,
+            images = images,
+            explanationImages = paths(q.explanationImages),
+            meta = q.meta,
+            answerText = q.answerText,
+            topic = q.meta["topic"],
+        )
+    }
+
+    private class StoreStats(val kept: Int)
+
+    /**
+     * Saves freshly parsed questions for a document, matching them to its existing questions so
+     * attempts (answer history), filing and corrections survive a re-read.
+     */
+    private suspend fun store(docId: Long, fresh: List<QuestionEntity>): StoreStats {
+        val old = db.questions().forDocument(docId).toMutableList()
+        val updates = mutableListOf<QuestionEntity>()
+        val inserts = mutableListOf<QuestionEntity>()
+        var kept = 0
+        for (f in fresh) {
+            val match = old.filter { it.number == f.number }.maxByOrNull { Fuzzy.similarity(it.stem, f.stem) }
+                ?.takeIf { it.stem.isBlank() || Fuzzy.similarity(it.stem, f.stem) >= 0.5 }
+                ?: old.filter { Fuzzy.similarity(it.stem, f.stem) >= 0.85 }.maxByOrNull { Fuzzy.similarity(it.stem, f.stem) }
+            if (match == null) { inserts += f; continue }
+            old.remove(match)
+            updates += when {
+                match.edited -> { kept++; match.copy(page = f.page, images = f.images, explanationImages = f.explanationImages, meta = f.meta, answerText = f.answerText) }
+                else -> {
+                    val userTopic = match.topic != null && match.topic != match.meta["topic"]
+                    val status = when {
+                        match.status == QStatus.REJECTED -> QStatus.REJECTED
+                        f.flags.isEmpty() -> QStatus.ACCEPTED
+                        // You had already accepted it and the answer is the same.
+                        match.status == QStatus.ACCEPTED && f.answerIndex != null && f.answerIndex == match.answerIndex && f.options.size == match.options.size -> QStatus.ACCEPTED
+                        else -> QStatus.PENDING
+                    }
+                    f.copy(id = match.id, folderId = match.folderId, topic = if (userTopic) match.topic else f.topic, status = status)
+                }
+            }
+        }
+        // Old questions with no counterpart: drop them, except ones you corrected.
+        val (keep, drop) = old.partition { it.edited }
+        kept += keep.size
+        if (drop.isNotEmpty()) db.questions().deleteByIds(drop.map { it.id })
+        if (updates.isNotEmpty()) db.questions().updateAll(updates)
+        if (inserts.isNotEmpty()) db.questions().insertAll(inserts)
+        return StoreStats(kept)
+    }
+
+    /** Marks a document failed. A re-read that fails leaves the questions it already had in place. */
+    private suspend fun fail(docId: Long, pages: Int, message: String, keepQuestions: Boolean = false) {
+        if (keepQuestions && db.questions().forDocument(docId).isNotEmpty()) {
+            val doc = db.documents().get(docId)
+            db.documents().setStatus(docId, DocStatus.READY, doc?.pageCount ?: pages, null)
+            _messages.tryEmit("Re-reading failed; the questions you had are unchanged. $message")
+            return
+        }
         db.documents().setStatus(docId, DocStatus.FAILED, pages, message)
         _messages.tryEmit(message)
     }
@@ -265,10 +407,52 @@ class ExamRepository(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    // ======================= review =======================
+    // ======================= review, corrections, filing =======================
     fun pendingQuestions(docId: Long): Flow<List<QuestionEntity>> = db.questions().pendingForDocument(docId)
     suspend fun setQuestionStatus(id: Long, status: String) = db.questions().setStatus(id, status)
     suspend fun acceptValidPending(docId: Long): Int = db.questions().acceptValidPending(docId)
+
+    fun questionDetail(id: Long): Flow<QuestionDetail?> = db.questions().observeDetail(id)
+
+    /**
+     * Saves your correction of a question. It goes into practice when it has a question, at least two
+     * options and a valid answer; otherwise it stays in review. Re-reading the PDF won't undo it.
+     */
+    suspend fun saveCorrection(q: QuestionEntity): Boolean {
+        val options = q.options.map { it.trim() }
+        val usable = q.stem.isNotBlank() && options.size >= 2 && options.none { it.isEmpty() } && q.answerIndex != null && q.answerIndex in options.indices
+        db.questions().update(
+            q.copy(
+                stem = q.stem.trim(),
+                options = options,
+                optionCount = options.size,
+                flags = if (usable) emptyList() else q.flags,
+                status = if (usable) QStatus.ACCEPTED else QStatus.PENDING,
+                edited = true,
+            ),
+        )
+        return usable
+    }
+
+    /** Files a question under [folderId] (its PDF's own folder = no override) with [topic]. */
+    suspend fun refile(questionId: Long, folderId: Long, topic: String?) {
+        val q = db.questions().get(questionId) ?: return
+        val docFolder = db.documents().get(q.documentId)?.folderId
+        db.questions().refile(questionId, folderId.takeIf { it != docFolder }, topic?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    /** Creates a subject folder in the active exam (or finds one with that name) and returns its id. */
+    suspend fun folderNamed(name: String): Long =
+        db.folders().idByName(examId(), name.trim()) ?: createFolder(name)
+
+    /** Takes a question out of practice and into its PDF's review list. */
+    suspend fun flagForReview(questionId: Long, reason: String = "user_flagged") {
+        val q = db.questions().get(questionId) ?: return
+        db.questions().update(q.copy(flags = (q.flags + reason).distinct(), status = QStatus.PENDING))
+    }
+
+    /** Topic tags used in the active exam. */
+    fun topics(): Flow<List<String>> = activeId.flatMapLatest { db.questions().topics(it) }
 
     // ======================= topic search =======================
     /** What the Practice screen is focused on ("bones"), or null for all active questions. */
@@ -287,8 +471,10 @@ class ExamRepository(
         val q = TopicSearch.build(text, related)
         val match = q.match ?: return@withContext SearchResult(q, emptyList())
         val hits = safeMatch(emptyList()) { db.questions().search(examId(), match) }
+        // Questions tagged with the topic (or filed under a folder of that name) come first.
         SearchResult(q, hits.sortedByDescending { h ->
-            TopicSearch.score(q.prefixes, h.question.stem, h.question.options, h.question.sections.values)
+            TopicSearch.score(q.prefixes, h.question.stem, h.question.options, h.question.sections.values) +
+                3 * TopicSearch.score(q.prefixes, (h.question.topic ?: "") + " " + h.folderName, emptyList(), emptyList())
         })
     }
 

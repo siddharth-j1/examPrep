@@ -30,6 +30,9 @@ class AppContainer(app: Application) {
     )
     val db: AppDatabase = AppDatabase.build(app)
     val repository = ExamRepository(app, db, appScope)
+
+    /** Debug builds only: a screen to open on launch ("review/2", "edit/40", "pdf/2?page=8"). */
+    val debugRoute = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
 
 val Context.container: AppContainer

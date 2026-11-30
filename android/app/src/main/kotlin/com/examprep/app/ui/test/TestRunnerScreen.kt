@@ -359,6 +359,7 @@ private fun RunnerQuestion(state: RunnerState, q: QuestionEntity, onChoose: (Int
         answerIndex = null,
         reveal = false,
         onChoose = onChoose,
+        images = q.images,
     )
 }
 
