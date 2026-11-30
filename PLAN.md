@@ -185,8 +185,36 @@ Each new PDF format gets a small rule plus a sample PDF and its expected output,
 - Expect a good share of questions to be rejected.
 - Small models tend to write easier, recall-style questions than real PYQs.
 
-**Proposed first experiment (E1):** run MedGemma 1.5 4B (Q4) on the laptop with llama.cpp. Generate 20 MCQs from the Concept and Explanation text of `NEETPG-2026.pdf`. Measure seconds per question, how many pass the checks, and get your rating of the survivors. Then decide between laptop, 8 GB device, and API.
-- Needs: your OK to download ~2.5 GB and to accept Google's Health AI Developer Foundations terms for MedGemma (gated on Hugging Face).
+### Experiment results (2026-11-30)
+
+**Setup:** MedGemma 1.5 4B Q4_K_M (2.49 GB, unsloth GGUF build; Google's Health AI Developer Foundations terms apply) via llama.cpp (conda env `examprep`) on the laptop's CPU. Script: `tools/medgemma_e1.py`. Outputs go to `tools/experiments/out/` (git-ignored: they contain source text).
+
+| | E1: your PDF's explanations (exam-style notes) | E2: textbook prose (OpenStax *Anatomy & Physiology 2e*, bone chapter, CC BY-NC-SA) |
+|---|---|---|
+| Generated (valid JSON) | 19 / 20 | 10 / 10 |
+| Passed every check | 12 | 3 |
+| My review of the passed ones | 9 good, 1 arguable distractor, 2 bad (both flagged "age not in source") | 1 good, 1 usable after fixing the vignette, 1 bad (two other options also true) |
+| Good questions wrongly rejected | 0 | 0 |
+| Time per question (write + check) | ~63 s | ~52 s |
+
+- **Speed:** ~20 tokens/s reading (~54 with prompt caching) and ~5 tokens/s writing. It needs ~3 GB of free RAM. With the Android build daemons running, the weights were pushed out of memory and it ran at 2 tokens/s.
+- **What changed the results (all now in both the Python script and `AiMcq.kt`):**
+  - **Never show the model an existing question.** It copied the source question or a style example word for word in 3 of the first 6 tries.
+  - **Evidence-first JSON, with code shuffling the options and setting the key.** One question had a correct stem but the wrong answer letter.
+  - **Rejected giveaways:** a correct option much longer than the others, the answer already in the question, and "according to the passage".
+  - **Invented patient ages warn the reviewer instead of rejecting.** Most were harmless, but two made a vignette misleading.
+  - **The same-model blind self-check is weak.** In one design it marked all four options correct every time. It catches some wrong keys but not a second correct option.
+- **Verdict:** usable as a **question drafter**, not an author. From exam-style notes, about 1 good question per 2 attempts; from textbook prose, about 1 per 5–10. Every question still needs a human glance.
+
+### Phone plan (decided after E1/E2, pending go-ahead)
+
+- **Runtime:** a small JNI bridge of our own around llama.cpp (arm64 only, about 3 MB in the app), with grammar-constrained JSON exactly like the laptop. Rejected:
+  - Llamatik: about 20 MB more in the app.
+  - The free tier of `llama-android`: no JSON grammar and no temperature control.
+- **Model:** the same 2.49 GB GGUF, downloaded in-app from Hugging Face after the user accepts MedGemma's terms. Wi-Fi only, resumable, with a storage check first.
+- **Offered only on devices with ≥ 6 GB RAM (8 GB recommended).** On 4 GB phones (like the Narzo) the option explains why it isn't available.
+- **Runs overnight while charging** (WorkManager). Results land in Review as "AI · unverified".
+- **Works on 4 GB phones today:** generate on the laptop with the script, then import the question-bank file into the app (import feature still to build).
 
 ---
 
@@ -212,7 +240,7 @@ Each new PDF format gets a small rule plus a sample PDF and its expected output,
 | **1. MVP** | ✅ Gradle project; Kotlin parser + tests; import PDF → parse → review; folders + lock; quick question + meter; test mode + results | 100% |
 | **2. More sources** | ✅ topic search (FTS4 + porter stemming + medical related terms) · "Open with / Share to ExamPrep" for PDFs from Telegram or WhatsApp, other question formats, answer-key tables, ML Kit OCR for scans, figure crops for image questions, subject tagging, duplicate detection, editing questions in review, backup/restore | 100% |
 | **3. Learning loop** | ✅ topic tests · ✅ pause/resume tests · ✅ Reports (score trend, activity heatmap, accuracy by folder, test history) · Mistake notebook, FSRS, tier-0 mistake cards, Sure/50-50/Guess tap | 100% |
-| **3b. AI questions from textbooks** | Textbook/notes import as passages; experiment E1 (§6c); generator + checks + review queue | Offline (laptop or 8 GB device), cloud optional |
+| **3b. AI questions from textbooks** | ✅ E1/E2 experiments + checks in `AiMcq.kt` (tests pass) · question-bank import from laptop · textbook/notes import as passages · phone runtime (JNI llama.cpp) + model download for ≥ 6 GB devices · review queue for AI questions | Offline (laptop or ≥ 6 GB device), cloud optional |
 | **4. AI** | On-device model download + overnight card queue (tier 1, §6b); Settings + API keys; Fix with AI, explanations, AI-written questions (checked), summaries | Offline first, cloud optional |
 | **5. Bigger devices + textbooks** | Smart search pack, textbook import + revise pages, hide-the-label diagram quizzes | Mostly |
 

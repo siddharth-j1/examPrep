@@ -11,3 +11,10 @@ __pycache__/
 *.iml
 .vscode/
 .DS_Store
+
+# Downloaded AI models (large, separate licence terms)
+models/
+*.gguf
+
+# Experiment outputs (contain PDF-derived text)
+tools/experiments/out/
