@@ -61,6 +61,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -83,6 +85,17 @@ class SearchViewModel(private val repo: ExamRepository) : ViewModel() {
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
     private var job: Job? = null
+    val exam = repo.activeExam
+
+    init {
+        // Each exam decides whether medical related terms are on; re-run the search when the exam changes.
+        viewModelScope.launch {
+            repo.activeExam.filterNotNull().distinctUntilChangedBy { it.id }.collect { e ->
+                _state.update { it.copy(related = e.relatedTerms) }
+                schedule(0)
+            }
+        }
+    }
 
     fun onText(text: String) {
         _state.update { it.copy(text = text) }
@@ -120,10 +133,11 @@ class SearchViewModel(private val repo: ExamRepository) : ViewModel() {
 fun SearchScreen(onPractise: () -> Unit, onTest: (String) -> Unit) {
     val vm = appViewModel { SearchViewModel(it) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val exam by vm.exam.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     var open by rememberSaveable { mutableStateOf(setOf<Long>()) }
 
-    AppScaffold(title = "Search") { padding ->
+    AppScaffold(title = "Search", showExam = true) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
@@ -154,13 +168,17 @@ fun SearchScreen(onPractise: () -> Unit, onTest: (String) -> Unit) {
             if (result == null) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val medical = exam?.relatedTerms == true
                         Text(
-                            "Find questions about a topic across all your PDFs. Related terms are included, so \"bones\" also finds osteomyelitis, fractures and the femur.",
+                            if (medical) "Find questions about a topic across all your PDFs. Related terms are included, so \"bones\" also finds osteomyelitis, fractures and the femur."
+                            else "Find questions about a topic across all your PDFs for this exam. Type a word from the questions or explanations.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            EXAMPLES.forEach { e -> SuggestionChip(onClick = { vm.onText(e) }, label = { Text(e) }) }
+                        if (medical) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                EXAMPLES.forEach { e -> SuggestionChip(onClick = { vm.onText(e) }, label = { Text(e) }) }
+                            }
                         }
                     }
                 }

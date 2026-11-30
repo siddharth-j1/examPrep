@@ -1,6 +1,6 @@
 # ExamPrep (Android): plan
 
-Status (2026-11-30): **running on the Realme Narzo 20**: import → parse → folders/lock → quick practice + meter → timed tests + results, plus **topic search, topic-based tests, pause/resume tests, and a Reports tab with charts**. See §8 and §13. AI-written questions from textbooks: plan in §6c, not built yet.
+Status (2026-11-30, **v0.2.0**): **running on the Realme Narzo 20**: import → parse → folders/lock → quick practice + meter → timed tests + results, topic search, topic-based tests, pause/resume, Reports with charts, and **multiple exams** (§14). AI-written questions from textbooks: experiments done, plan in §6c.
 Sample exam: NEET-PG. The app itself works for any exam. Placeholder name: **ExamPrep** (`com.examprep.app`).
 
 ---
@@ -315,6 +315,27 @@ Each new PDF format gets a small rule plus a sample PDF and its expected output,
 
 ---
 
+## 14. Exams (v0.2.0)
+
+The app isn't tied to NEET-PG. Everything belongs to an **exam**, and the whole app shows only the active exam.
+
+- **First launch:** "What are you preparing for?"
+  - **Medical:** NEET-PG (180 Q / 3 h 30 / +4 −1, as printed in the 2026 paper), INI-CET (200 Q / 3 h / +1 −⅓), FMGE (300 Q / 5 h in two parts / +1 0).
+  - **Any other exam:** custom.
+  - Then a format screen (name, marking chips or custom values incl. "1/3", paper questions and minutes giving the pace, 4 or 5 options, optional exam date, the medical related-terms switch), then optional subject folders (19 for medical exams).
+  - **Skip** creates NEET-PG with defaults.
+- **Exam chip** ("NEET-PG ▾", with days left if a date is set) in every main tab's top bar opens **My exams**: switch, edit format, add, delete (with confirmation).
+- **Switching changes everything:** Library, Practice and meter, Search, Test setup, paused tests and Reports are all scoped to the exam.
+- **Per-exam formats:** test marking and pace default to the exam's; **Full mock** builds a whole paper (or all available questions at exam pace); decimal marks are stored and shown ("−0.33").
+- **Separate folders per exam,** plus **Copy to another exam** in a folder's ⋮ menu. It copies PDFs and questions, not answer history.
+- **Data:** DB v3 adds `exams`; `folders.examId` (FK, cascade) and `test_sessions.examId`; marks became REAL; the active exam is kept in SharedPreferences.
+  - Migration 2→3 rebuilds two tables and refuses to run if SQLite foreign keys are on (dropping `folders` would otherwise cascade-delete PDFs).
+  - Checked on the user's real data on the Narzo: identical counts before and after, integrity check clean. A backup was pulled to `backups/` first (git-ignored).
+- **Tested on the Narzo (shrunk test copy, then removed):** first launch → INI-CET with 19 folders; import into it; a −⅓ test scoring −0.33/10; added NEET-PG; switched both ways; copied a folder across; NEET-PG's Reports stayed empty.
+- **Later:** NEET-PG's locked timed sections; one combined report across exams; backup/export per exam.
+
+---
+
 ## 13. Developer notes
 
 ```bash
@@ -337,6 +358,9 @@ adb logcat -s ExamPrepImport     # one line per import: pages, style, questions,
 - Toolchain: AGP 9.5.3, Gradle 9.9.3, Kotlin 2.4.21, KSP 2.3.14, Compose BOM 2026.11.01, Room 2.8.5, PdfBox-Android 2.0.27.0. compileSdk 37.1 (Compose 1.13 needs it), minSdk 26, JDK 17.
 - Fixtures contain copyrighted PDF text and are git-ignored. Don't publish them.
 - Keep `tools/parse_pyq.py` and `parser/…/McqParser.kt` in step. The parity test fails if they drift.
+- On ColorOS the debug import shortcut only works on a fresh start: use `am start -S …`. Sent to an already-running app, the intent doesn't reach it.
+- Shrunk-build check without touching the installed app: `./gradlew :app:assembleReleaseTest` installs as `com.examprep.app.rtest`, next to the real app. Uninstall it afterwards.
+- Release: bump `versionCode`/`versionName`, run `./gradlew :app:assembleRelease` (signed with `android/signing/`, git-ignored), copy the APK to `apk/ExamPrep-v<ver>.apk` with its `.sha256`, update `index.html` (version, size, SHA-256, links), then add a GitHub Release.
 
 ---
 

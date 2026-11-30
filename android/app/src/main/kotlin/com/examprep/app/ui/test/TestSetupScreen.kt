@@ -40,7 +40,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.examprep.app.data.ExamEntity
 import com.examprep.app.data.ExamRepository
+import com.examprep.app.data.formatMarking
+import com.examprep.app.data.formatMinutes
 import com.examprep.app.data.FolderPoolCount
 import com.examprep.app.data.TestSessionEntity
 import com.examprep.app.ui.common.AppScaffold
@@ -57,31 +60,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-private val COUNTS = listOf(10, 20, 50, 100, 180)
+private val COUNTS = listOf(10, 20, 50, 100)
 
-private enum class TimerChoice(val label: String, val secondsPerQuestion: Int?) {
-    OFF("No timer", null),
-    NEET_PG("70 s / question (NEET-PG pace)", 70),
-    FAST("45 s / question", 45),
-}
-
-private enum class Marking(val label: String, val correct: Int, val wrong: Int) {
-    NEET_PG("+4 / −1 (NEET-PG)", 4, -1),
-    SIMPLE("+1 / 0", 1, 0),
-}
+/** Timer and marking choices; EXAM uses the active exam's own format. */
+private enum class TimerChoice { EXAM, OFF, FAST }
+private enum class Marking { EXAM, SIMPLE }
 
 class TestSetupViewModel(private val repo: ExamRepository) : ViewModel() {
     val folders: StateFlow<List<FolderPoolCount>?> =
         repo.poolByFolder().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val inProgress: StateFlow<List<TestSessionEntity>> =
         repo.inProgressTests().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val exam: StateFlow<ExamEntity?> = repo.activeExam
 
     suspend fun available(folderIds: List<Long>?, topic: String?): Int = repo.countAvailable(folderIds, topic)
 
     suspend fun create(
         count: Int, folderIds: List<Long>?, topic: String?, title: String,
-        secondsPerQuestion: Int?, correct: Int, wrong: Int,
-    ): Long? = repo.createTest(count, folderIds, topic, title, secondsPerQuestion, correct, wrong)
+        timeLimitSec: Int?, correct: Double, wrong: Double,
+    ): Long? = repo.createTest(count, folderIds, topic, title, timeLimitSec, correct, wrong)
 
     fun discard(id: Long) = viewModelScope.launch { repo.discardTest(id) }
 }
@@ -92,14 +89,15 @@ fun TestSetupScreen(initialTopic: String?, onStart: (Long) -> Unit) {
     val vm = appViewModel { TestSetupViewModel(it) }
     val folders by vm.folders.collectAsStateWithLifecycle()
     val inProgress by vm.inProgress.collectAsStateWithLifecycle()
+    val exam by vm.exam.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = rememberSnackbarHost()
 
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) } // empty = all active folders
     var topic by rememberSaveable { mutableStateOf(initialTopic.orEmpty()) }
     var count by rememberSaveable { mutableIntStateOf(20) }
-    var timer by rememberSaveable { mutableStateOf(TimerChoice.NEET_PG) }
-    var marking by rememberSaveable { mutableStateOf(Marking.NEET_PG) }
+    var timer by rememberSaveable { mutableStateOf(TimerChoice.EXAM) }
+    var marking by rememberSaveable { mutableStateOf(Marking.EXAM) }
     var available by rememberSaveable { mutableIntStateOf(-1) }
     var discarding by rememberSaveable { mutableStateOf<Long?>(null) }
 
@@ -111,8 +109,16 @@ fun TestSetupScreen(initialTopic: String?, onStart: (Long) -> Unit) {
         available = vm.available(folderIds, topicOrNull)
     }
 
-    AppScaffold(title = "Test", snackbarHostState = snackbar) { padding ->
-        if (list == null) return@AppScaffold
+    AppScaffold(title = "Test", snackbarHostState = snackbar, showExam = true) { padding ->
+        val e = exam
+        if (list == null || e == null) return@AppScaffold
+        val pace = e.secondsPerQuestion
+        fun secondsPerQuestion(t: TimerChoice): Int? = when (t) {
+            TimerChoice.EXAM -> pace
+            TimerChoice.OFF -> null
+            TimerChoice.FAST -> maxOf(15, pace * 2 / 3)
+        }
+        val (mc, mw) = if (marking == Marking.EXAM) e.marksCorrect to e.marksWrong else 1.0 to 0.0
         if (list.isEmpty() && inProgress.isEmpty()) {
             EmptyState("No questions available", "Import a PDF in Library, or unlock a folder.", Modifier.padding(padding))
             return@AppScaffold
@@ -126,6 +132,16 @@ fun TestSetupScreen(initialTopic: String?, onStart: (Long) -> Unit) {
             if (inProgress.isNotEmpty()) {
                 Text("Paused tests", style = MaterialTheme.typography.titleMedium)
                 inProgress.forEach { s -> PausedTestCard(s, onResume = { onStart(s.id) }, onDiscard = { discarding = s.id }) }
+            }
+            if (list.isNotEmpty() && available > 0 && topicOrNull == null && selected.isEmpty()) {
+                FullMockCard(e, available) {
+                    scope.launch {
+                        val n = minOf(e.paperQuestions, available)
+                        val seconds = if (n >= e.paperQuestions) e.paperMinutes * 60 else n * pace
+                        val id = vm.create(n, null, null, "Full mock · ${e.name}", seconds, e.marksCorrect, e.marksWrong)
+                        if (id != null) onStart(id) else snackbar.showSnackbar("No questions available")
+                    }
+                }
             }
             if (list.isNotEmpty()) {
                 Text("New test", style = MaterialTheme.typography.titleMedium)
@@ -163,15 +179,21 @@ fun TestSetupScreen(initialTopic: String?, onStart: (Long) -> Unit) {
                     }
                 }
                 Section("Number of questions") {
-                    COUNTS.forEach { n -> FilterChip(selected = count == n, onClick = { count = n }, label = { Text("$n") }) }
+                    (COUNTS + e.paperQuestions).distinct().sorted().forEach { n ->
+                        FilterChip(selected = count == n, onClick = { count = n }, label = { Text("$n") })
+                    }
                 }
                 Section("Timer") {
-                    TimerChoice.entries.forEach { t -> FilterChip(selected = timer == t, onClick = { timer = t }, label = { Text(t.label) }) }
+                    FilterChip(selected = timer == TimerChoice.EXAM, onClick = { timer = TimerChoice.EXAM }, label = { Text("${e.name} pace · $pace s / question") })
+                    FilterChip(selected = timer == TimerChoice.OFF, onClick = { timer = TimerChoice.OFF }, label = { Text("No timer") })
+                    FilterChip(selected = timer == TimerChoice.FAST, onClick = { timer = TimerChoice.FAST }, label = { Text("Faster · ${secondsPerQuestion(TimerChoice.FAST)} s / question") })
                 }
                 Section("Marking") {
-                    Marking.entries.forEach { m -> FilterChip(selected = marking == m, onClick = { marking = m }, label = { Text(m.label) }) }
+                    FilterChip(selected = marking == Marking.EXAM, onClick = { marking = Marking.EXAM }, label = { Text("${e.name} · ${formatMarking(e.marksCorrect, e.marksWrong)}") })
+                    FilterChip(selected = marking == Marking.SIMPLE, onClick = { marking = Marking.SIMPLE }, label = { Text("+1 / 0") })
                 }
-                val timeText = timer.secondsPerQuestion?.let { " · " + formatDuration(it * actual * 1000L) } ?: ""
+                val spq = secondsPerQuestion(timer)
+                val timeText = spq?.let { " · " + formatDuration(it * actual * 1000L) } ?: ""
                 Text(
                     when {
                         available < 0 -> "Counting…"
@@ -186,7 +208,7 @@ fun TestSetupScreen(initialTopic: String?, onStart: (Long) -> Unit) {
                         scope.launch {
                             val where = if (selected.isEmpty()) "All folders" else list.filter { it.folderId in selected }.joinToString(", ") { it.folderName }
                             val title = where + (topicOrNull?.let { " · $it" } ?: "")
-                            val id = vm.create(actual, folderIds, topicOrNull, title, timer.secondsPerQuestion, marking.correct, marking.wrong)
+                            val id = vm.create(actual, folderIds, topicOrNull, title, spq?.let { it * actual }, mc, mw)
                             if (id != null) onStart(id) else snackbar.showSnackbar("No questions available")
                         }
                     },
@@ -205,6 +227,28 @@ fun TestSetupScreen(initialTopic: String?, onStart: (Long) -> Unit) {
             confirmButton = { TextButton(onClick = { vm.discard(id); discarding = null }) { Text("Discard") } },
             dismissButton = { TextButton(onClick = { discarding = null }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun FullMockCard(e: ExamEntity, available: Int, onStart: () -> Unit) {
+    val short = available < e.paperQuestions
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Full mock · ${e.name}", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "${e.paperQuestions} questions · ${formatMinutes(e.paperMinutes)} · ${formatMarking(e.marksCorrect, e.marksWrong)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (short) {
+                Text(
+                    "You have $available active questions so far, so the mock uses all $available at exam pace " +
+                        "(${formatDuration(available.toLong() * e.secondsPerQuestion * 1000)}).",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Button(onClick = onStart) { Text("Start full mock") }
+        }
     }
 }
 

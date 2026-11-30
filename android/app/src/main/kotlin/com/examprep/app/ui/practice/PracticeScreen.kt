@@ -48,6 +48,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -60,6 +62,8 @@ data class PracticeState(
     val chosen: Int? = null,
     /** Topic focus from Search ("bones"), or null for all active questions. */
     val topic: String? = null,
+    /** The exam the question was drawn from. */
+    val examId: Long = -1,
 )
 
 data class Meter(val overall: Score = Score(), val lastFifty: Score = Score(), val today: Score = Score())
@@ -78,16 +82,16 @@ class PracticeViewModel(private val repo: ExamRepository) : ViewModel() {
         // Show a question as soon as the pool (or the topic's share of it) has one; start over when
         // the topic changes; clear the screen if everything gets locked.
         viewModelScope.launch {
-            repo.practiceTopic
-                .flatMapLatest { t -> repo.poolCount(t).map { n -> t to n } }
-                .collect { (t, n) ->
+            combine(repo.practiceTopic, repo.activeExam.filterNotNull().map { it.id }.distinctUntilChanged(), ::Pair)
+                .flatMapLatest { (t, examId) -> repo.poolCount(t).map { n -> Triple(t, examId, n) } }
+                .collect { (t, examId, n) ->
                     val s = _state.value
                     when {
-                        t != s.topic -> {
-                            _state.value = PracticeState(loading = n > 0, topic = t)
+                        t != s.topic || examId != s.examId -> {
+                            _state.value = PracticeState(loading = n > 0, topic = t, examId = examId)
                             if (n > 0) next()
                         }
-                        n == 0 && s.chosen == null -> _state.value = PracticeState(loading = false, topic = t)
+                        n == 0 && s.chosen == null -> _state.value = PracticeState(loading = false, topic = t, examId = examId)
                         n > 0 && s.question == null -> next()
                     }
                 }
@@ -96,9 +100,9 @@ class PracticeViewModel(private val repo: ExamRepository) : ViewModel() {
 
     fun next() {
         viewModelScope.launch {
-            val topic = _state.value.topic
-            val q = repo.nextQuickQuestion(excludeId = _state.value.question?.question?.id ?: -1, topic = topic)
-            _state.value = PracticeState(loading = false, question = q, topic = topic)
+            val s = _state.value
+            val q = repo.nextQuickQuestion(excludeId = s.question?.question?.id ?: -1, topic = s.topic)
+            _state.value = PracticeState(loading = false, question = q, topic = s.topic, examId = s.examId)
             shownAt = SystemClock.elapsedRealtime()
         }
     }
@@ -131,7 +135,7 @@ fun PracticeScreen() {
     val state by vm.state.collectAsStateWithLifecycle()
     val meter by vm.meter.collectAsStateWithLifecycle()
 
-    AppScaffold(title = "Practice") { scaffoldPadding ->
+    AppScaffold(title = "Practice", showExam = true) { scaffoldPadding ->
       Column(Modifier.fillMaxSize().padding(scaffoldPadding)) {
         state.topic?.let { t ->
             InputChip(

@@ -21,12 +21,14 @@ import kotlinx.serialization.json.Json
         AttemptEntity::class,
         TestSessionEntity::class,
         QuestionFts::class,
+        ExamEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun exams(): ExamDao
     abstract fun folders(): FolderDao
     abstract fun documents(): DocumentDao
     abstract fun questions(): QuestionDao
@@ -41,8 +43,55 @@ abstract class AppDatabase : RoomDatabase() {
                         db.execSQL("PRAGMA foreign_keys = ON") // deleting a folder cascades to its PDFs and questions
                     }
                 })
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
+
+        /**
+         * v3: exams. Existing folders and tests move into a "NEET-PG" exam (id 1); test marks become
+         * decimals (INI-CET's −1/3). SQLite can't change column types, so folders and test_sessions are
+         * rebuilt (create new → copy → drop → rename). SQL copied from schemas/3.json.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Dropping `folders` with foreign keys enforced would cascade-delete every PDF and question.
+                // Room only turns them on after migrations; refuse to continue if that ever changes.
+                db.query("PRAGMA foreign_keys").use { c ->
+                    check(c.moveToFirst() && c.getInt(0) == 0) { "foreign_keys must be OFF during migration 2→3" }
+                }
+                val now = System.currentTimeMillis()
+                listOf(
+                    "CREATE TABLE IF NOT EXISTS `exams` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`preset` TEXT NOT NULL, `marksCorrect` REAL NOT NULL, `marksWrong` REAL NOT NULL, `marksSkipped` REAL NOT NULL, " +
+                        "`paperQuestions` INTEGER NOT NULL, `paperMinutes` INTEGER NOT NULL, `optionsPerQuestion` INTEGER NOT NULL, " +
+                        "`examDate` INTEGER, `relatedTerms` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+                    "INSERT INTO `exams` (`id`, `name`, `preset`, `marksCorrect`, `marksWrong`, `marksSkipped`, `paperQuestions`, " +
+                        "`paperMinutes`, `optionsPerQuestion`, `examDate`, `relatedTerms`, `createdAt`) " +
+                        "VALUES (1, 'NEET-PG', 'NEET_PG', 4.0, -1.0, 0.0, 180, 210, 4, NULL, 1, $now)",
+
+                    "CREATE TABLE IF NOT EXISTS `folders_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `examId` INTEGER NOT NULL, " +
+                        "`name` TEXT NOT NULL, `locked` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`examId`) REFERENCES `exams`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                    "INSERT INTO `folders_new` (`id`, `examId`, `name`, `locked`, `createdAt`) " +
+                        "SELECT `id`, 1, `name`, `locked`, `createdAt` FROM `folders`",
+                    "DROP TABLE `folders`",
+                    "ALTER TABLE `folders_new` RENAME TO `folders`",
+                    "CREATE INDEX IF NOT EXISTS `index_folders_examId` ON `folders` (`examId`)",
+
+                    "CREATE TABLE IF NOT EXISTS `test_sessions_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `examId` INTEGER NOT NULL, " +
+                        "`startedAt` INTEGER NOT NULL, `endedAt` INTEGER, `questionIds` TEXT NOT NULL, `timeLimitSec` INTEGER, " +
+                        "`marksCorrect` REAL NOT NULL, `marksWrong` REAL NOT NULL, `marksSkipped` REAL NOT NULL DEFAULT 0, " +
+                        "`title` TEXT NOT NULL DEFAULT '', `answers` TEXT NOT NULL DEFAULT '[]', `marked` TEXT NOT NULL DEFAULT '[]', " +
+                        "`currentIndex` INTEGER NOT NULL DEFAULT 0, `timeSpentMs` TEXT NOT NULL DEFAULT '[]', `elapsedMs` INTEGER NOT NULL DEFAULT 0)",
+                    "INSERT INTO `test_sessions_new` (`id`, `examId`, `startedAt`, `endedAt`, `questionIds`, `timeLimitSec`, `marksCorrect`, " +
+                        "`marksWrong`, `marksSkipped`, `title`, `answers`, `marked`, `currentIndex`, `timeSpentMs`, `elapsedMs`) " +
+                        "SELECT `id`, 1, `startedAt`, `endedAt`, `questionIds`, `timeLimitSec`, `marksCorrect`, `marksWrong`, 0, " +
+                        "`title`, `answers`, `marked`, `currentIndex`, `timeSpentMs`, `elapsedMs` FROM `test_sessions`",
+                    "DROP TABLE `test_sessions`",
+                    "ALTER TABLE `test_sessions_new` RENAME TO `test_sessions`",
+                    "CREATE INDEX IF NOT EXISTS `index_test_sessions_examId` ON `test_sessions` (`examId`)",
+                ).forEach(db::execSQL)
+            }
+        }
 
         /** v2: resumable tests + report-card title, and the full-text search index. SQL copied from schemas/2.json. */
         val MIGRATION_1_2 = object : Migration(1, 2) {

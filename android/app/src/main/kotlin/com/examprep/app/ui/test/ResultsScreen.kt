@@ -32,6 +32,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.examprep.app.data.ExamRepository
 import com.examprep.app.data.QuestionEntity
+import com.examprep.app.data.formatMarking
+import com.examprep.app.data.formatScore
 import com.examprep.app.ui.common.AppScaffold
 import com.examprep.app.ui.common.ExplanationBlock
 import com.examprep.app.ui.common.QuestionBlock
@@ -57,10 +59,10 @@ data class Results(
     val correct: Int,
     val wrong: Int,
     val skipped: Int,
-    val score: Int,
-    val maxScore: Int,
-    val marksCorrect: Int,
-    val marksWrong: Int,
+    val score: Double,
+    val maxScore: Double,
+    val marksCorrect: Double,
+    val marksWrong: Double,
     val totalMs: Long,
     val avgAnsweredMs: Long,
 )
@@ -86,7 +88,7 @@ class ResultsViewModel(private val repo: ExamRepository, private val sessionId: 
                 correct = correct,
                 wrong = wrong,
                 skipped = skipped,
-                score = correct * s.marksCorrect + wrong * s.marksWrong,
+                score = correct * s.marksCorrect + wrong * s.marksWrong + skipped * s.marksSkipped,
                 maxScore = items.size * s.marksCorrect,
                 marksCorrect = s.marksCorrect,
                 marksWrong = s.marksWrong,
@@ -145,9 +147,8 @@ private fun Summary(r: Results) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("${r.title} · ${formatWhen(r.endedAt)}", style = MaterialTheme.typography.labelLarge)
-            Text(com.examprep.app.ui.reports.minus("${r.score}") + " / ${r.maxScore}", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            val wrong = if (r.marksWrong < 0) "−${-r.marksWrong}" else "${r.marksWrong}"
-            Text("Marking +${r.marksCorrect} / $wrong", style = MaterialTheme.typography.labelMedium)
+            Text(formatScore(r.score) + " / " + formatScore(r.maxScore), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text("Marking " + formatMarking(r.marksCorrect, r.marksWrong), style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Stat("${r.correct}", "correct", colors.correct)
                 Stat("${r.wrong}", "wrong", colors.wrong)

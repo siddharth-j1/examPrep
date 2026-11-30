@@ -20,6 +20,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.remember
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -73,6 +78,13 @@ private val LIST_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
 class LibraryViewModel(private val repo: ExamRepository) : ViewModel() {
     val folders: StateFlow<List<FolderWithCounts>?> =
         repo.folders().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val exams = repo.exams
+    val active = repo.activeExam
+    val messages = repo.messages
+    private val _copied = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val copied = _copied
+
+    fun copy(folderId: Long, toExamId: Long) = viewModelScope.launch { _copied.emit(repo.copyFolder(folderId, toExamId)) }
 
     fun create(name: String) = viewModelScope.launch { repo.createFolder(name) }
     fun setLocked(id: Long, locked: Boolean) = viewModelScope.launch { repo.setFolderLocked(id, locked) }
@@ -83,11 +95,18 @@ class LibraryViewModel(private val repo: ExamRepository) : ViewModel() {
 fun LibraryScreen(onOpenFolder: (Long) -> Unit) {
     val vm = appViewModel { LibraryViewModel(it) }
     val folders by vm.folders.collectAsStateWithLifecycle()
+    val exams by vm.exams.collectAsStateWithLifecycle()
+    val active by vm.active.collectAsStateWithLifecycle()
     var creating by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
+    var copying by rememberSaveable { mutableStateOf<Long?>(null) }
+    val snackbar = rememberSnackbarHost()
+    LaunchedEffect(Unit) { vm.copied.collect { snackbar.showSnackbar(it) } }
 
     AppScaffold(
         title = "Library",
+        showExam = true,
+        snackbarHostState = snackbar,
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { creating = true },
@@ -112,7 +131,13 @@ fun LibraryScreen(onOpenFolder: (Long) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(list, key = { it.folder.id }) { f ->
-                    FolderRow(f, onOpen = { onOpenFolder(f.folder.id) }, onLock = { vm.setLocked(f.folder.id, it) }, onDelete = { deleting = f.folder.id })
+                    FolderRow(
+                        f,
+                        onOpen = { onOpenFolder(f.folder.id) },
+                        onLock = { vm.setLocked(f.folder.id, it) },
+                        onDelete = { deleting = f.folder.id },
+                        onCopy = { copying = f.folder.id },
+                    )
                 }
             }
         }
@@ -120,6 +145,30 @@ fun LibraryScreen(onOpenFolder: (Long) -> Unit) {
 
     if (creating) {
         NameDialog(onDismiss = { creating = false }, onCreate = { vm.create(it); creating = false })
+    }
+    copying?.let { folderId ->
+        val others = exams.orEmpty().filter { it.id != active?.id }
+        val folderName = folders?.firstOrNull { it.folder.id == folderId }?.folder?.name ?: ""
+        AlertDialog(
+            onDismissRequest = { copying = null },
+            title = { Text("Copy \"$folderName\" to…") },
+            text = {
+                if (others.isEmpty()) {
+                    Text("You have only one exam. Add another exam first (tap the exam name at the top, then Add exam).")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Its PDFs and questions are copied. Your answers and scores stay separate for each exam.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        others.forEach { e ->
+                            TextButton(onClick = { vm.copy(folderId, e.id); copying = null }) { Text(e.name) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { copying = null }) { Text(if (others.isEmpty()) "OK" else "Cancel") } },
+        )
     }
     deleting?.let { id ->
         val name = folders?.firstOrNull { it.folder.id == id }?.folder?.name ?: ""
@@ -134,7 +183,8 @@ fun LibraryScreen(onOpenFolder: (Long) -> Unit) {
 }
 
 @Composable
-private fun FolderRow(f: FolderWithCounts, onOpen: () -> Unit, onLock: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun FolderRow(f: FolderWithCounts, onOpen: () -> Unit, onLock: (Boolean) -> Unit, onDelete: () -> Unit, onCopy: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -147,7 +197,13 @@ private fun FolderRow(f: FolderWithCounts, onOpen: () -> Unit, onLock: (Boolean)
                 LockLabel(f.folder.locked)
             }
             LockSwitch(f.folder.locked, onLock)
-            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete folder") }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More for ${f.folder.name}") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Copy to another exam") }, onClick = { menu = false; onCopy() })
+                    DropdownMenuItem(text = { Text("Delete folder") }, onClick = { menu = false; onDelete() })
+                }
+            }
         }
     }
 }

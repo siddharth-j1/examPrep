@@ -18,3 +18,6 @@ models/
 
 # Experiment outputs (contain PDF-derived text)
 tools/experiments/out/
+
+# Local copies of app data pulled from the phone (personal)
+backups/

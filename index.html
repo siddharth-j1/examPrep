@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ExamPrep – Practise MCQs from your own PDFs</title>
-<meta name="description" content="A free Android app that turns your MCQ PDFs into a practice question bank: quick questions, timed tests, topic search and a report card. Works offline.">
+<meta name="description" content="A free Android app that turns your MCQ PDFs into a practice question bank for NEET-PG, INI-CET, FMGE or any MCQ exam: quick questions, timed tests, topic search and a report card. Works offline.">
 <meta property="og:title" content="ExamPrep – Practise MCQs from your own PDFs">
 <meta property="og:description" content="Turn your MCQ PDFs into a practice app: quick questions, exam-style tests, topic search and a report card. Free, offline, Android.">
 <meta property="og:type" content="website">
@@ -154,6 +154,7 @@
   .phone .bar { height: 18px; display: flex; justify-content: space-between; padding: 2px 14px; font-size: 10px; color: var(--screen-muted); }
   .phone .title { font-size: 19px; padding: 6px 14px 8px; display: flex; align-items: center; justify-content: space-between; }
   .phone .title small { font-size: 11px; color: var(--screen-accent); font-weight: 600; }
+  .mchip { border: 1px solid var(--screen-line); border-radius: 7px; padding: 2px 8px; font-size: 10.5px; color: var(--screen-text); }
   .phone .body { flex: 1; padding: 0 12px; overflow: hidden; }
   .phone .label { color: var(--screen-accent); font-weight: 600; font-size: 10.5px; margin-bottom: 4px; }
   .phone .stem { font-weight: 600; font-size: 12.5px; margin-bottom: 8px; }
@@ -252,7 +253,7 @@
       <a class="hide-sm" href="#features">Features</a>
       <a class="hide-sm" href="#install">How to install</a>
       <a class="hide-sm" href="#faq">FAQ</a>
-      <a class="btn small-btn" href="apk/ExamPrep-v0.1.1.apk" download>Download</a>
+      <a class="btn small-btn" href="apk/ExamPrep-v0.2.0.apk" download>Download</a>
     </nav>
   </div>
 </header>
@@ -269,19 +270,19 @@
           <span class="pill">Free</span>
           <span class="pill">Works offline</span>
           <span class="pill">No sign-up</span>
-          <span class="pill">Made for NEET-PG, works for any MCQ exam</span>
+          <span class="pill">NEET-PG, INI-CET, FMGE or any MCQ exam</span>
         </div>
-        <a class="btn" href="apk/ExamPrep-v0.1.1.apk" download>
+        <a class="btn" href="apk/ExamPrep-v0.2.0.apk" download>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/></svg>
           Download for Android
         </a>
-        <p class="btn-note">Version 0.1.1 · about 8 MB · Android 8.0 or newer · <a href="#install">How to install</a> · <a href="https://github.com/siddharth-j1/examPrep/releases">All versions</a></p>
+        <p class="btn-note">Version 0.2.0 · about 8 MB · Android 8.0 or newer · <a href="#install">How to install</a> · <a href="https://github.com/siddharth-j1/examPrep/releases">All versions</a></p>
       </div>
 
       <div class="hero-phone">
         <div class="phone" role="img" aria-label="Example: the Practice screen. A question about the axillary nerve, the wrong answer shown in red, the right answer in green, an explanation, and an accuracy meter showing 72 percent overall.">
           <div class="bar"><span>9:41</span><span>▮▮▮ 86%</span></div>
-          <div class="title">Practice</div>
+          <div class="title">Practice <span class="mchip">NEET-PG ▾</span></div>
           <div class="body">
             <div class="label">Anatomy · Upper limb PYQs · Q12</div>
             <div class="stem">A footballer can't lift his arm sideways after a fracture of the surgical neck of the humerus. Which nerve is injured?</div>
@@ -308,8 +309,8 @@
       <h2>How it works</h2>
       <p class="lead">Three steps. No typing questions in yourself.</p>
       <div class="steps">
-        <div class="step"><span class="num">1</span><h3>Make a folder for each subject</h3><p class="muted">Anatomy, Pharmacology, PSM… whatever you're studying.</p></div>
-        <div class="step"><span class="num">2</span><h3>Add your PDFs</h3><p class="muted">Pick a PDF of MCQs from your phone. The app finds every question, its options, the right answer and the explanation by itself.</p></div>
+        <div class="step"><span class="num">1</span><h3>Pick your exam</h3><p class="muted">NEET-PG, INI-CET, FMGE or any other MCQ exam. Its marking and timing are set up for you, and you can change them.</p></div>
+        <div class="step"><span class="num">2</span><h3>Add your PDFs</h3><p class="muted">Make a folder for each subject and pick PDFs of MCQs from your phone. The app finds every question, its options, the right answer and the explanation by itself.</p></div>
         <div class="step"><span class="num">3</span><h3>Practise and track</h3><p class="muted">Answer one question at a time, take timed tests, and watch your scores improve on your report card.</p></div>
       </div>
     </div>
@@ -321,11 +322,11 @@
       <h2>What you can do</h2>
       <div class="features">
         <div class="feature"><span class="icon" aria-hidden="true">📄</span><h3>Your PDFs become a question bank</h3><p>Questions, options, answers and explanations are picked up automatically, even from long PDFs. Anything the app isn't sure about waits in a Review list for you to accept or reject.</p></div>
-        <div class="feature"><span class="icon" aria-hidden="true">📁</span><h3>A folder for every subject</h3><p>Keep subjects separate and add as many PDFs as you like to each one.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">🎯</span><h3>Several exams, one app</h3><p>Preparing for NEET-PG and INI-CET? Add each exam with its own marking and paper length, then switch with one tap. Each exam keeps its own folders, practice and report card.</p></div>
         <div class="feature"><span class="icon" aria-hidden="true">🔒</span><h3>Lock what you haven't studied yet</h3><p>Add PDFs for future topics now. Locked folders stay out of practice and tests until you unlock them.</p></div>
         <div class="feature"><span class="icon" aria-hidden="true">⚡</span><h3>One question at a time</h3><p>Open the app and answer. You see the right answer and the explanation straight away, plus a meter with your accuracy overall, over your last 50 answers, and today.</p></div>
         <div class="feature"><span class="icon" aria-hidden="true">🔍</span><h3>Search any topic</h3><p>Type “bones” and get every bones question from all your PDFs, including ones that only say osteomyelitis, fracture or femur. Then practise or take a test on just those.</p></div>
-        <div class="feature"><span class="icon" aria-hidden="true">⏱️</span><h3>Real exam-style tests</h3><p>Choose subjects or a topic, how many questions, a timer at NEET-PG pace, and +4 / −1 marking. Mark questions for review. Leave any time: your test is paused and waits for you.</p></div>
+        <div class="feature"><span class="icon" aria-hidden="true">⏱️</span><h3>Real exam-style tests</h3><p>Your exam's own marking (+4 / −1, +1 / −⅓ or anything you set) and pace, or a full mock paper in one tap. Pick subjects or a topic and mark questions for review. Leave any time: your test is paused and waits for you.</p></div>
         <div class="feature"><span class="icon" aria-hidden="true">📊</span><h3>Your report card</h3><p>Marks, right / wrong / skipped and time for every test. A graph of your scores, a calendar of the days you studied, and your weakest subjects first.</p></div>
         <div class="feature"><span class="icon" aria-hidden="true">📴</span><h3>Private and offline</h3><p>No account and no internet. Your PDFs and scores never leave your phone: the app doesn't even ask for internet access.</p></div>
         <div class="feature"><span class="icon" aria-hidden="true">📱</span><h3>Light on your phone</h3><p>About 8 MB. Runs smoothly on budget phones with 4 GB of memory, and the screens also fit tablets.</p></div>
@@ -343,7 +344,7 @@
         <figure>
           <div class="phone" role="img" aria-label="Example: the Search screen. The search word bones finds 12 questions across Anatomy and Orthopaedics, with buttons to practise or test on them.">
             <div class="bar"><span>9:41</span><span>▮▮▮ 86%</span></div>
-            <div class="title">Search</div>
+            <div class="title">Search <span class="mchip">NEET-PG ▾</span></div>
             <div class="body">
               <div class="field">⌕&nbsp; bones</div>
               <div class="chips"><span class="chip on">Related terms</span><span class="chip">Show locked folders</span></div>
@@ -381,7 +382,7 @@
         <figure>
           <div class="phone" role="img" aria-label="Example: the Reports screen. 18 tests taken, 64 percent average score, a line graph of scores rising from 42 to 70 percent, a calendar of study days, and accuracy by subject.">
             <div class="bar"><span>9:41</span><span>▮▮▮ 86%</span></div>
-            <div class="title">Reports</div>
+            <div class="title">Reports <span class="mchip">INI-CET ▾</span></div>
             <div class="body">
               <div class="tiles"><div><strong>18</strong><span>Tests taken</span></div><div><strong>64%</strong><span>Average test score</span></div></div>
               <div class="card">
@@ -435,11 +436,11 @@
         <h2>How to install</h2>
         <p class="lead">ExamPrep isn't on the Play Store yet, so you install the app file directly. It takes about a minute.</p>
         <ol class="big">
-          <li><strong>Open this page on your Android phone</strong> and tap <em>Download for Android</em>. A file called <em>ExamPrep-v0.1.1.apk</em> (about 8 MB) downloads.</li>
+          <li><strong>Open this page on your Android phone</strong> and tap <em>Download for Android</em>. A file called <em>ExamPrep-v0.2.0.apk</em> (about 8 MB) downloads.</li>
           <li><strong>Open the downloaded file</strong> from the notification or your Downloads folder.</li>
           <li><strong>If your phone asks, allow "Install unknown apps"</strong> for your browser or file manager. A settings page opens: switch it on, then press back.</li>
           <li><strong>Tap Install.</strong> Android or Play Protect may show a warning because the app isn't from the Play Store. If you got this link from someone you trust, choose the option to install anyway (on some phones it's under <em>More details</em>).</li>
-          <li><strong>Open ExamPrep</strong>, go to <em>Library</em>, make a folder, and tap <em>Import PDF</em>.</li>
+          <li><strong>Open ExamPrep and choose your exam.</strong> Then go to <em>Library</em>, open a folder, and tap <em>Import PDF</em>.</li>
         </ol>
       </div>
       <div class="note">
@@ -487,7 +488,7 @@
       <details><summary>Does it come with questions?</summary><p>No. ExamPrep is an empty practice app: you add PDFs you already have. Please only use PDFs you're allowed to use.</p></details>
       <details><summary>Does it need internet?</summary><p>No. Once installed, everything works in airplane mode. The app doesn't even have permission to use the internet.</p></details>
       <details><summary>Are my PDFs or scores uploaded anywhere?</summary><p>No. They stay on your phone. There's no account and nothing is sent anywhere.</p></details>
-      <details><summary>Which exams is it for?</summary><p>It was built with NEET-PG in mind (+4 / −1 marking, 70 seconds per question), but it works for any exam with multiple-choice questions. You can switch to simple +1 / 0 marking or turn the timer off.</p></details>
+      <details><summary>Which exams is it for?</summary><p>NEET-PG, INI-CET and FMGE come ready to use. For any other multiple-choice exam (university, UPSC prelims, banking…) choose "Any other exam" and set its marking, such as +2 / −⅔, and paper length. You can prepare for several exams at once and switch between them. Exam patterns change, so check the latest official notice and edit the format if needed.</p></details>
       <details><summary>My PDF imported wrongly or found no questions</summary><p>Some PDF layouts aren't supported yet (see "Which PDFs work?"). Questions the app isn't sure about go to Review, where you can accept or reject them. You can also <a href="https://github.com/siddharth-j1/examPrep/issues">report a problem on GitHub</a>.</p></details>
       <details><summary>Is there an iPhone version?</summary><p>Not at the moment. ExamPrep is for Android phones and tablets running Android 8.0 or newer.</p></details>
     </div>
@@ -511,7 +512,7 @@
     <div class="wrap"><div class="cta">
       <h2>Start practising with the PDFs you already have</h2>
       <p class="muted">Free · offline · about 8 MB</p>
-      <a class="btn" href="apk/ExamPrep-v0.1.1.apk" download>
+      <a class="btn" href="apk/ExamPrep-v0.2.0.apk" download>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/></svg>
         Download for Android
       </a>
@@ -522,8 +523,8 @@
 
 <footer>
   <div class="wrap">
-    <p><strong>ExamPrep</strong> version 0.1.1 · Android 8.0+ · 8.1 MB · <a href="https://github.com/siddharth-j1/examPrep/releases">All versions</a> · <a href="https://github.com/siddharth-j1/examPrep">Source code on GitHub</a></p>
-    <p>SHA-256 of ExamPrep-v0.1.1.apk:<br><code>7e247c51eeef051977cd2dfaf237d19fd8f5e3d945b2d3c158e1ade2e4db1434</code></p>
+    <p><strong>ExamPrep</strong> version 0.2.0 · Android 8.0+ · 8.4 MB · <a href="https://github.com/siddharth-j1/examPrep/releases">All versions</a> · <a href="https://github.com/siddharth-j1/examPrep">Source code on GitHub</a></p>
+    <p>SHA-256 of ExamPrep-v0.2.0.apk:<br><code>ea2124f4e6f5dc15a5fb6069558a5b5b0439d2eb98a3777b96dcadf4fc457fad</code></p>
     <p>The screens above are illustrations with sample questions. ExamPrep doesn't include any question content.</p>
   </div>
 </footer>

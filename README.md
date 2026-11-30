@@ -1,19 +1,20 @@
 # ExamPrep
 
-An offline Android app that turns your own PYQ PDFs into a practice question bank. Built for NEET-PG as the sample exam, but works for any MCQ exam.
+An offline Android app that turns your own PYQ PDFs into a practice question bank, for NEET-PG, INI-CET, FMGE or any MCQ exam.
 
+- **Exams**: pick your exam on first launch (marking, paper length and pace are filled in and editable). Prepare for several exams at once: each has its own folders, practice, tests and report card, and switching changes the whole app.
 - **Import** MCQ PDFs into subject folders; questions, options, answers and explanations are read on the phone (no upload).
 - **Lock** folders you haven't studied yet; their questions stay out of practice and tests.
 - **Practice**: one random question at a time, with an accuracy meter (overall, last 50, today).
 - **Search** by topic ("bones" also finds osteo…, fractures, femur…), then practise or take a test on it.
-- **Tests**: timed, +4/−1 marking, mark for review, pause and resume later.
+- **Tests**: your exam's marking (decimals like −⅓ work) and pace, full mock papers, mark for review, pause and resume later.
 - **Reports**: score trend, activity calendar, accuracy by folder, test history.
 
 Runs on 4 GB RAM phones (tested on a Realme Narzo 20) and tablets. Release APK is about 8 MB.
 
 ## Install
 
-Download [`apk/ExamPrep-v0.1.1.apk`](apk/ExamPrep-v0.1.1.apk) on an Android phone (Android 8 or newer, 64-bit), open it, and allow "install unknown apps" when asked. The SHA-256 checksum is in `apk/ExamPrep-v0.1.1.apk.sha256`.
+Download [`apk/ExamPrep-v0.2.0.apk`](apk/ExamPrep-v0.2.0.apk) on an Android phone (Android 8 or newer, 64-bit), open it, and allow "install unknown apps" when asked. The SHA-256 checksum is in `apk/ExamPrep-v0.2.0.apk.sha256`. Older versions are on the [Releases](https://github.com/siddharth-j1/examPrep/releases) page.
 
 If a development (debug) build is already installed, uninstall it first: the two are signed with different keys, so Android won't update one with the other.
 

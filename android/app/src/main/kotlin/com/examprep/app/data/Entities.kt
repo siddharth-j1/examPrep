@@ -26,10 +26,43 @@ object AttemptMode {
     const val TEST = "TEST"
 }
 
+/**
+ * An exam being prepared for ("NEET-PG 2027", "INI-CET Nov"). Everything else (folders → PDFs →
+ * questions → attempts, and tests) belongs to one exam; switching exams switches the whole app.
+ */
+@Entity(tableName = "exams")
+data class ExamEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** [ExamPreset] name the exam was created from (for its notes and subject list). */
+    val preset: String,
+    val marksCorrect: Double,
+    /** Negative or zero: −1.0 for NEET-PG, −1/3 for INI-CET. */
+    val marksWrong: Double,
+    val marksSkipped: Double = 0.0,
+    /** A full paper: number of questions and minutes. */
+    val paperQuestions: Int,
+    val paperMinutes: Int,
+    val optionsPerQuestion: Int = 4,
+    /** Exam day (local midnight, ms), or null. */
+    val examDate: Long? = null,
+    /** Medical related-terms search (bones → osteo…, fracture…). */
+    val relatedTerms: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+) {
+    /** Seconds per question at exam pace. */
+    val secondsPerQuestion: Int get() = if (paperQuestions <= 0) 60 else (paperMinutes * 60 / paperQuestions).coerceAtLeast(10)
+}
+
 /** A subject folder. Locked folders are browsable but never used for practice or tests. */
-@Entity(tableName = "folders")
+@Entity(
+    tableName = "folders",
+    foreignKeys = [ForeignKey(ExamEntity::class, ["id"], ["examId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("examId")],
+)
 data class FolderEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val examId: Long,
     val name: String,
     val locked: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
@@ -96,16 +129,18 @@ data class AttemptEntity(
  * A test. endedAt == null means it's in progress (paused whenever it isn't on screen); its answers,
  * marks, position and clock are saved here as the student goes, so it can be resumed later.
  */
-@Entity(tableName = "test_sessions")
+@Entity(tableName = "test_sessions", indices = [Index("examId")])
 data class TestSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val examId: Long,
     val startedAt: Long,
     val endedAt: Long? = null,
     val questionIds: List<Long>,
     /** Null = untimed. */
     val timeLimitSec: Int?,
-    val marksCorrect: Int,
-    val marksWrong: Int,
+    val marksCorrect: Double,
+    val marksWrong: Double,
+    @ColumnInfo(defaultValue = "0") val marksSkipped: Double = 0.0,
     // ---- added in schema v2 ----
     /** "PYQ 2026 · bones" — what the test was drawn from. */
     @ColumnInfo(defaultValue = "") val title: String = "",
@@ -178,20 +213,29 @@ data class TestSummary(
     val startedAt: Long,
     val endedAt: Long,
     val elapsedMs: Long,
-    val marksCorrect: Int,
-    val marksWrong: Int,
+    val marksCorrect: Double,
+    val marksWrong: Double,
+    val marksSkipped: Double,
     val total: Int,
     val correct: Int,
     val wrong: Int,
     val skipped: Int,
 ) {
-    val score: Int get() = correct * marksCorrect + wrong * marksWrong
-    val maxScore: Int get() = total * marksCorrect
+    val score: Double get() = correct * marksCorrect + wrong * marksWrong + skipped * marksSkipped
+    val maxScore: Double get() = total * marksCorrect
     /** Score as a share of the maximum; can be negative with negative marking. */
-    val scorePct: Float get() = if (maxScore == 0) 0f else score.toFloat() / maxScore
+    val scorePct: Float get() = if (maxScore <= 0.0) 0f else (score / maxScore).toFloat()
     val activeMs: Long get() = if (elapsedMs > 0) elapsedMs else endedAt - startedAt
 }
 
 data class DayCount(val day: Long, val count: Int)
 
 data class FolderAccuracy(val name: String, val total: Int, val correct: Int)
+
+/** An exam with what's in it, for the Exams screen. */
+data class ExamSummary(
+    @Embedded val exam: ExamEntity,
+    val folderCount: Int,
+    val questionCount: Int,
+    val lastStudied: Long?,
+)

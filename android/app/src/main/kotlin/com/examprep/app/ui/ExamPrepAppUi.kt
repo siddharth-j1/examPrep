@@ -1,6 +1,15 @@
 package com.examprep.app.ui
 
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.examprep.app.container
+import com.examprep.app.ui.common.LocalOpenExams
+import com.examprep.app.ui.exams.ExamSetupScreen
+import com.examprep.app.ui.exams.ExamsScreen
+import com.examprep.app.ui.exams.FirstRunSetup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +26,9 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -63,11 +74,26 @@ private fun tabFor(route: String?): Tab? = when {
     route.startsWith("test") || route.startsWith("run/") -> Tab.TEST
     route.startsWith("search") -> Tab.SEARCH
     route.startsWith("reports") || route.startsWith("results/") -> Tab.REPORTS
+    route.startsWith("exam") -> null
     else -> Tab.LIBRARY
 }
 
 @Composable
 fun ExamPrepAppUi() {
+    // No exams yet (fresh install, or the last exam was deleted): first-launch setup instead of the app.
+    val repo = LocalContext.current.container.repository
+    val exams by repo.exams.collectAsStateWithLifecycle()
+    when {
+        exams == null -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator() // first launch creates the database: can take a few seconds
+        }
+        exams!!.isEmpty() -> FirstRunSetup()
+        else -> MainApp()
+    }
+}
+
+@Composable
+private fun MainApp() {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -127,6 +153,13 @@ fun ExamPrepAppUi() {
 
 @Composable
 private fun AppNavHost(nav: NavHostController) {
+    CompositionLocalProvider(LocalOpenExams provides { nav.navigate("exams") { launchSingleTop = true } }) {
+        AppRoutes(nav)
+    }
+}
+
+@Composable
+private fun AppRoutes(nav: NavHostController) {
     val idArg = listOf(navArgument("id") { type = NavType.LongType })
     fun openTab(route: String) = nav.navigate(route) {
         popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -159,6 +192,19 @@ private fun AppNavHost(nav: NavHostController) {
         }
         composable(Tab.REPORTS.route) { ReportsScreen(onOpenTest = { nav.navigate("results/$it") }) }
         composable(Tab.LIBRARY.route) { LibraryScreen(onOpenFolder = { nav.navigate("folder/$it") }) }
+        composable("exams") {
+            ExamsScreen(
+                onBack = { nav.popBackStack() },
+                onAdd = { nav.navigate("exam/new") },
+                onEdit = { nav.navigate("exam/edit/$it") },
+            )
+        }
+        composable("exam/new") {
+            ExamSetupScreen(editId = null, firstRun = false, onDone = { nav.popBackStack("exams", inclusive = true) }, onCancel = { nav.popBackStack() })
+        }
+        composable("exam/edit/{id}", idArg) { e ->
+            ExamSetupScreen(editId = e.arguments!!.getLong("id"), firstRun = false, onDone = { nav.popBackStack() }, onCancel = { nav.popBackStack() })
+        }
         composable("folder/{id}", idArg) { e ->
             FolderScreen(
                 folderId = e.arguments!!.getLong("id"),

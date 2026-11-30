@@ -30,6 +30,7 @@ import com.examprep.app.data.ExamRepository
 import com.examprep.app.data.FolderAccuracy
 import com.examprep.app.data.Score
 import com.examprep.app.data.TestSummary
+import com.examprep.app.data.formatScore
 import com.examprep.app.ui.common.AppScaffold
 import com.examprep.app.ui.common.EmptyState
 import com.examprep.app.ui.common.appViewModel
@@ -93,7 +94,7 @@ fun ReportsScreen(onOpenTest: (Long) -> Unit) {
     var selectedDay by rememberSaveable { mutableStateOf<Long?>(null) }
     var metric by rememberSaveable { mutableStateOf(HeatMetric.QUESTIONS) }
 
-    AppScaffold(title = "Reports") { padding ->
+    AppScaffold(title = "Reports", showExam = true) { padding ->
         val d = data ?: return@AppScaffold
         if (d.tests.isEmpty() && d.overall.total == 0) {
             EmptyState(
@@ -116,7 +117,7 @@ fun ReportsScreen(onOpenTest: (Long) -> Unit) {
                     val sel = selectedTest?.takeIf { it in shown.indices }
                     val caption = if (sel != null) {
                         val t = shown[sel]
-                        "${formatWhen(t.endedAt)} · ${t.title} · ${t.score}/${t.maxScore} (${pctText(t.scorePct)})"
+                        "${formatWhen(t.endedAt)} · ${t.title} · ${formatScore(t.score)}/${formatScore(t.maxScore)} (${pctText(t.scorePct)})"
                     } else {
                         "Tap a point for details · best ${pctText(shown.maxOf { it.scorePct })}, average ${pctText(shown.map { it.scorePct }.average().toFloat())}"
                     }
@@ -232,7 +233,7 @@ private fun TestRow(t: TestSummary, onClick: () -> Unit) {
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(minus("${t.score}") + "/${t.maxScore}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(formatScore(t.score) + "/" + formatScore(t.maxScore), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(pctText(t.scorePct), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

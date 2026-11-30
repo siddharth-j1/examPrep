@@ -17,10 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -34,6 +38,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,11 +66,35 @@ inline fun <reified VM : ViewModel> appViewModel(crossinline create: (ExamReposi
  * Screen frame: top bar + content. Insets: the top bar handles the status bar, and the app's
  * navigation bar/rail handles the bottom, so the content itself gets no extra window insets.
  */
+/** Opens the Exams screen (provided by the navigation host). */
+val LocalOpenExams = staticCompositionLocalOf<() -> Unit> { {} }
+
+/** Whole days from today until [examDay] (UTC-midnight ms of a calendar date), or null. */
+fun daysLeft(examDay: Long?): Long? =
+    examDay?.let { it / 86_400_000L - java.time.LocalDate.now().toEpochDay() }
+
+/** The active exam, shown in every main tab's top bar; tap to see and switch exams. */
+@Composable
+fun ExamChip() {
+    val repo = LocalContext.current.container.repository
+    val exam by repo.activeExam.collectAsStateWithLifecycle()
+    val open = LocalOpenExams.current
+    val e = exam ?: return
+    val days = daysLeft(e.examDate)?.takeIf { it >= 0 }
+    AssistChip(
+        onClick = open,
+        label = { Text(e.name + (days?.let { " · ${it}d" } ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, "Switch exam", Modifier.size(18.dp)) },
+        modifier = Modifier.padding(end = 8.dp).widthIn(max = 170.dp),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppScaffold(
     title: String,
     navigationIcon: @Composable () -> Unit = {},
+    showExam: Boolean = false,
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
     snackbarHostState: SnackbarHostState? = null,
@@ -71,7 +102,13 @@ fun AppScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
-        topBar = { TopAppBar(title = { Text(title, maxLines = 1) }, navigationIcon = navigationIcon, actions = actions) },
+        topBar = {
+            TopAppBar(
+                title = { Text(title, maxLines = 1) },
+                navigationIcon = navigationIcon,
+                actions = { if (showExam) ExamChip(); actions() },
+            )
+        },
         floatingActionButton = floatingActionButton,
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         bottomBar = bottomBar,
