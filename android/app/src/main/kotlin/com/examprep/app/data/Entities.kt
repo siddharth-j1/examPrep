@@ -1,0 +1,197 @@
+package com.examprep.app.data
+
+import androidx.room.ColumnInfo
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Fts4
+import androidx.room.FtsOptions
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+object DocStatus {
+    const val IMPORTING = "IMPORTING"
+    const val READY = "READY"
+    const val FAILED = "FAILED"
+}
+
+object QStatus {
+    const val ACCEPTED = "ACCEPTED" // in the practice pool
+    const val PENDING = "PENDING"   // parser flagged it; waiting for review
+    const val REJECTED = "REJECTED"
+}
+
+object AttemptMode {
+    const val QUICK = "QUICK"
+    const val TEST = "TEST"
+}
+
+/** A subject folder. Locked folders are browsable but never used for practice or tests. */
+@Entity(tableName = "folders")
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val locked: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "documents",
+    foreignKeys = [ForeignKey(FolderEntity::class, ["id"], ["folderId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("folderId"), Index("sha256")],
+)
+data class DocumentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val folderId: Long,
+    val displayName: String,
+    /** File name inside filesDir/pdfs. */
+    val fileName: String,
+    val sha256: String = "",
+    val pageCount: Int = 0,
+    val status: String = DocStatus.IMPORTING,
+    val error: String? = null,
+    val locked: Boolean = false,
+    val importedAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "questions",
+    foreignKeys = [ForeignKey(DocumentEntity::class, ["id"], ["documentId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("documentId"), Index("status")],
+)
+data class QuestionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val documentId: Long,
+    val number: Int,
+    val page: Int,
+    val stem: String,
+    val options: List<String>,
+    /** Kept as a column so SQL can check that the answer index is valid. */
+    val optionCount: Int = options.size,
+    val answerIndex: Int?,
+    val sections: Map<String, String>,
+    val flags: List<String>,
+    val status: String,
+)
+
+@Entity(
+    tableName = "attempts",
+    foreignKeys = [ForeignKey(QuestionEntity::class, ["id"], ["questionId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("questionId"), Index("sessionId"), Index("at")],
+)
+data class AttemptEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val questionId: Long,
+    /** Test session, or null for the quick-question screen. */
+    val sessionId: Long?,
+    val mode: String,
+    /** Null means skipped (tests only). */
+    val chosenIndex: Int?,
+    val correct: Boolean,
+    val timeMs: Long,
+    val at: Long = System.currentTimeMillis(),
+)
+
+/**
+ * A test. endedAt == null means it's in progress (paused whenever it isn't on screen); its answers,
+ * marks, position and clock are saved here as the student goes, so it can be resumed later.
+ */
+@Entity(tableName = "test_sessions")
+data class TestSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startedAt: Long,
+    val endedAt: Long? = null,
+    val questionIds: List<Long>,
+    /** Null = untimed. */
+    val timeLimitSec: Int?,
+    val marksCorrect: Int,
+    val marksWrong: Int,
+    // ---- added in schema v2 ----
+    /** "PYQ 2026 · bones" — what the test was drawn from. */
+    @ColumnInfo(defaultValue = "") val title: String = "",
+    /** Chosen option per question index, -1 = unanswered (in-progress state). */
+    @ColumnInfo(defaultValue = "[]") val answers: List<Int> = emptyList(),
+    /** Question indexes marked for review. */
+    @ColumnInfo(defaultValue = "[]") val marked: List<Int> = emptyList(),
+    @ColumnInfo(defaultValue = "0") val currentIndex: Int = 0,
+    /** Time spent per question index. */
+    @ColumnInfo(defaultValue = "[]") val timeSpentMs: List<Long> = emptyList(),
+    /** Active time used so far; the clock stops while the test is paused. */
+    @ColumnInfo(defaultValue = "0") val elapsedMs: Long = 0,
+) {
+    /** Time actually spent on the test (tests from before v2 fall back to wall-clock time). */
+    val activeMs: Long get() = if (elapsedMs > 0) elapsedMs else (endedAt ?: startedAt) - startedAt
+}
+
+/** Full-text index over questions (kept in sync by Room triggers). Porter stemming: "bones" finds "bone". */
+@Fts4(contentEntity = QuestionEntity::class, tokenizer = FtsOptions.TOKENIZER_PORTER)
+@Entity(tableName = "questions_fts")
+data class QuestionFts(
+    val stem: String,
+    val options: String,
+    val sections: String,
+)
+
+// ---- query results ----
+
+data class FolderWithCounts(
+    @Embedded val folder: FolderEntity,
+    val docCount: Int,
+    val questionCount: Int,
+)
+
+data class DocumentWithCounts(
+    @Embedded val doc: DocumentEntity,
+    val accepted: Int,
+    val pending: Int,
+)
+
+data class PoolQuestion(
+    @Embedded val question: QuestionEntity,
+    val docName: String,
+    val folderName: String,
+)
+
+data class FolderPoolCount(
+    val folderId: Long,
+    val folderName: String,
+    val count: Int,
+)
+
+data class Score(val total: Int = 0, val correct: Int = 0) {
+    /** Accuracy 0..1, or null before any answers. */
+    val accuracy: Float? get() = if (total == 0) null else correct.toFloat() / total
+}
+
+data class SearchHit(
+    @Embedded val question: QuestionEntity,
+    val docName: String,
+    val folderName: String,
+    /** The folder or the PDF is locked, so this question isn't used in practice/tests. */
+    val locked: Boolean,
+)
+
+/** One finished test, with totals from its attempts. */
+data class TestSummary(
+    val id: Long,
+    val title: String,
+    val startedAt: Long,
+    val endedAt: Long,
+    val elapsedMs: Long,
+    val marksCorrect: Int,
+    val marksWrong: Int,
+    val total: Int,
+    val correct: Int,
+    val wrong: Int,
+    val skipped: Int,
+) {
+    val score: Int get() = correct * marksCorrect + wrong * marksWrong
+    val maxScore: Int get() = total * marksCorrect
+    /** Score as a share of the maximum; can be negative with negative marking. */
+    val scorePct: Float get() = if (maxScore == 0) 0f else score.toFloat() / maxScore
+    val activeMs: Long get() = if (elapsedMs > 0) elapsedMs else endedAt - startedAt
+}
+
+data class DayCount(val day: Long, val count: Int)
+
+data class FolderAccuracy(val name: String, val total: Int, val correct: Int)

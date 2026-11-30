@@ -1,0 +1,13 @@
+# Question PDFs and anything derived from them are copyrighted: keep them local.
+*.pdf
+android/parser/src/test/resources/fixtures/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

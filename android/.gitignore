@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+# Test fixtures are derived from copyrighted PDFs: keep them local.
+parser/src/test/resources/fixtures/
+.kotlin/

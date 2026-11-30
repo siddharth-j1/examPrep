@@ -1,0 +1,327 @@
+# ExamPrep (Android): plan
+
+Status (2026-11-30): **running on the Realme Narzo 20**: import → parse → folders/lock → quick practice + meter → timed tests + results, plus **topic search, topic-based tests, pause/resume tests, and a Reports tab with charts**. See §8 and §13. AI-written questions from textbooks: plan in §6c, not built yet.
+Sample exam: NEET-PG. The app itself works for any exam. Placeholder name: **ExamPrep** (`com.examprep.app`).
+
+---
+
+## 0. Summary
+
+- **A native Android app (Kotlin + Jetpack Compose) for phones and tablets.** All the core features run on the device, offline: PDF import, question parsing, quick practice, tests, stats and search. **No PDF is ever uploaded.**
+- **Optional "bring your own API key"** (Gemini / Claude / ChatGPT) in Settings. It's used only for things a phone can't do well: AI-written questions, fixing questions the parser couldn't read, explanations for questions that don't have one, and topic summaries. It's off by default, and each feature shows exactly what text will be sent.
+- **Must run on a 4 GB phone.** The dev device is a Realme Narzo 20 (Helio G85, Android 11) with only about 1.4 GB of RAM free in practice. That rules out on-device LLMs on phones. On 8 GB tablets, an optional on-device model is possible later.
+- **Your PDF parsed 35/35 with plain rules, no AI.** Rule-based parsing is the main engine; AI is only the fallback.
+
+---
+
+## 1. Extraction test on `NEETPG-2026.pdf` (Phase 0 result)
+
+| Check | Result |
+|---|---|
+| Pages / text layer | 68 pages, all with text, so **no OCR needed** |
+| Questions found | **35 / 35**, 0 flagged |
+| Options and answers | 4 options each. Answers read from "Correct answer: (B)" lines, 35/35 |
+| Explanation sections | Concept 35 · Explanation 35 · Final Answer 35 · Quick recall 35 |
+| Watermark | A diagonal "NEETFMGEPlans" text watermark (rotated 45°, size 46, ~30% opacity). Removed by ignoring rotated text. |
+| Headers and footers | Removed: same text at the same height on many pages |
+| Images | 1, on the instructions page. No image questions. |
+| Known issue | Some words are glued together in explanations ("nucleusandparaventricular"). The PDF itself has no space there. Cosmetic only; stems and options are clean. |
+| Subject labels | None in the PDF, so the app has to tag subjects itself (keyword lists offline, API optional) |
+| Exam pattern on its instructions page | 180 questions, 3 h 30 min, +4 / −1. Used for the NEET-PG preset. (The PDF itself says this wasn't independently verified.) |
+
+The prototype parser is `tools/parse_pyq.py` (run it in the conda env `examprep`). It's the reference for the Kotlin parser, and its JSON output becomes the Kotlin tests' expected results.
+
+**Free bonus from this format:** every question carries "Quick recall" bullets and a "Concept" paragraph. These become **offline revision cards and topic notes with no AI at all**.
+
+To make the parser general it still needs other formats: bare `1.` numbering with `(a)–(d)`, an answer-key table at the end, a scanned PDF, and a PDF with image questions.
+
+---
+
+## 2. What runs where
+
+| Feature | On device (offline) | With API key (optional) |
+|---|---|---|
+| Import + parse digital PDFs | ✅ PdfBox-Android + rule parser | "Fix with AI" for flagged questions (sends only that question's text) |
+| Scanned PDFs | ✅ ML Kit OCR (bundled model, offline). Slower and less accurate. | Better reading of bad pages (sends page images; asks once per document) |
+| Subject folders, lock / unlock | ✅ | — |
+| Quick question + accuracy meter | ✅ | — |
+| Timed tests, results, time taken | ✅ | — |
+| Topic search ("bones") | ✅ Keyword search + medical synonym list (bones → osteology, fracture, femur, ossification…) | Better topic tags |
+| Meaning-based search | ✅ Optional "smart search pack" download (EmbeddingGemma 300M, ~200 MB) | — |
+| Subject tagging | ✅ Keyword rules for each NEET-PG subject (rough, editable) | Accurate tags |
+| Mistake notebook + spaced repetition | ✅ | — |
+| Revision card for each wrong answer | ✅ Built from the PDF's own sentences (any phone) · ✅ rewritten by an optional on-device model with a fact check (§6b) | Same, with a cloud model |
+| Revision cards | ✅ From the PDF's own Quick recall / Concept sections | — |
+| Explanations for questions without one | ❌ | ✅ |
+| AI-written questions in PYQ style | ❌ on 4 GB phones · ⚠️ maybe on 8 GB tablets later | ✅ Built from your PDFs' own Concept/Explanation text, checked before saving |
+| Textbooks → revision pages | ✅ Text search | Summaries |
+| Phone ↔ tablet | ✅ Backup file export / import | — |
+
+---
+
+## 3. Device limits and how the design handles them
+
+**Dev phone:** Realme Narzo 20 (RMX2193), MediaTek Helio G85, Android 11 (API 30), 3.7 GB RAM (~1.4 GB free when idle), 720×1600 screen, **only 2.7 GB of storage free**.
+
+- Parse **one page at a time**; never hold a whole PDF in memory. Imports run as background jobs (WorkManager) with a progress notification and keep going if the app is closed.
+- App size target **under 25 MB**. ML Kit's bundled OCR adds about 4 MB (arm64 only). The embedding model is an optional download, not part of the app.
+- Render page images only when they're on screen (review screen, figure crops).
+- Database: Room/SQLite. Tens of thousands of questions take a few tens of MB.
+- **No on-device LLM on 4 GB.** Gemma 4 E2B (~2.6 GB) needs 6–8 GB of RAM. Gemma 3 1B fits in 4 GB but is too weak to write reliable medical questions.
+- Free up space on the Narzo before testing. 2.7 GB is tight for repeated installs plus PDFs.
+
+---
+
+## 4. Tech stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Language / UI | Kotlin + Jetpack Compose + Material 3 adaptive | One codebase: bottom bar on phones, side rail and two panes on tablets |
+| SDK levels | minSdk 26 (Android 8), compile/target = installed SDK (API 37) | Covers almost all devices, including the Narzo (API 30) |
+| PDF text | **PdfBox-Android** (Apache-2.0, pure Java) | Gives character positions, size and rotation, so watermarks can be removed. No native library. |
+| PDF text (fallback) | PDFium binding (`io.legere:pdfiumandroid`, ~+10 MB) | Only if PdfBox reads some PDFs badly |
+| PDF rendering | Android's built-in `PdfRenderer` | Free, for the review screen, figure crops and OCR input |
+| OCR | ML Kit Text Recognition v2, **bundled** model | Works offline from install |
+| Parser | Pure Kotlin module with no Android dependencies | Tests run on the laptop in seconds against the Python prototype's output |
+| Database | Room + FTS4 full-text search | Offline search |
+| Background work | WorkManager | Long imports survive the app being closed |
+| Settings / keys | DataStore; API keys encrypted with an Android Keystore key | Keys never stored as plain text and never included in exports |
+| Networking (AI features only) | OkHttp / Ktor; official SDKs where they run on Android | — |
+| Spaced repetition | FSRS (small algorithm; port it or use an existing Kotlin version) | Same algorithm as Anki |
+| Later, optional | EmbeddingGemma 300M via LiteRT (smart search pack); Gemma 4 E2B via LiteRT-LM on ≥ 8 GB devices | — |
+| Laptop dev tools | Android SDK (installed), JDK 17, Gradle wrapper, adb to the Narzo (no emulator: 7.5 GB of laptop RAM is too little); Python tools in conda env `examprep` | — |
+
+**Project layout**
+```
+examPrep/
+  android/        Gradle project
+    app/          Compose UI, Room, WorkManager, PDF + OCR adapters
+    parser/       pure-Kotlin MCQ parser (JVM unit tests)
+  tools/          Python prototypes (conda env: examprep)
+  samples/        your PDFs (git-ignored: copyrighted)
+  PLAN.md
+```
+
+---
+
+## 5. Parser design (Kotlin, same logic as `tools/parse_pyq.py`)
+
+1. **Read text:** for each page, lines with height position, bold flag and rotation. Drop rotated or transparent text (watermarks) and running headers/footers (same text at the same height on many pages).
+2. **Detect the question style** this document uses: `QUESTION 01 / 35`, `Q1.` or bare `1.`. Only split on that style, so numbered lists inside explanations don't start fake questions.
+3. **Read in order:** stem → options (A–E, in sequence) → answer → named sections (Concept / Explanation / Final Answer / Quick recall / Ref).
+4. **Answer sources:** inline (`Correct answer: (B)`, `Ans: b`) ✅. An answer-key table at the end (`1-b 2-c`) is next. Bold or ticked option later.
+5. **Check and flag:** 2–5 options, answer within range, no duplicate options, mentions an image.
+6. Flagged questions go to the review screen. With an API key there's a **Fix with AI** button that sends only that question's text.
+
+Each new PDF format gets a small rule plus a sample PDF and its expected output, so the parser improves with every source.
+
+---
+
+## 6. Bring-your-own API key
+
+- **Settings → AI providers:** paste a key for Gemini, Claude and/or OpenAI, tap **Test key**, and choose a provider for each feature.
+- Keys are stored encrypted on the device and are **never** included in backups or exports.
+- Every AI feature is **off until a key is added**. Each one shows what will be sent and sends as little as possible: one question's text or one passage, never a whole PDF. The exception is page images of scanned PDFs, which you approve once per document.
+- Results are saved locally, so each AI call happens only once. AI-written questions become part of your offline question bank.
+- AI-written questions are labelled **"AI – unverified"**, kept in a separate bank, built from your own PDFs' explanations, and checked by a second AI call before saving. In studies, even GPT-4-class models made factual errors in about 6% of medical MCQs.
+- **Cost guide** (list prices, Nov 2026): Claude Haiku 5.5 is $0.10 in / $0.50 out per million tokens; Sonnet 5.5 is $2 / $10. 1,000 generated questions cost about **$1 on a Haiku-class model** or **$10–15 on a Sonnet-class model**. Gemini has a free tier, but Google uses free-tier data to improve its products, and the app should say so.
+
+---
+
+## 6b. On-device AI for mistake cards, without adding wrong facts
+
+**Goal:** after a wrong answer, a short card ("Answer: C. Key fact: … Why not A: …") for quick revision, made **offline**, that **never adds facts that aren't in your PDF**.
+
+**Where wrong information comes from:** a small model answering from its own memory. So the rule is **the model may only rephrase text from your PDF, and code checks it did.**
+
+| Tier | How the card is made | Runs on | Can it add new facts? |
+|---|---|---|---|
+| **0. Default** | Picks existing sentences: the PDF's "Final answer", the most relevant "Quick recall" bullets, your chosen option vs the correct one | Every phone, instant, no download | **No**, it only copies |
+| **1. On-device model (optional download)** | Rewrites those same sentences into a 3-line card | **8 GB tablets:** Gemma 4 E2B via LiteRT-LM (~2.6 GB), fast enough to use live · **4 GB phones:** Gemma 3 1B int4 (~0.5 GB), queued **overnight while charging** · Medical-tuned option for 8 GB: MedGemma 1.5 4B int4 (~2.4 GB, slower, separate licence terms) | Possible, so the fact check below catches it |
+| **2. Cloud (your API key)** | Same prompt, same fact check | Any device | Possible, so it gets the same check |
+
+**Fact check, done by code rather than a model (cards that fail it are discarded and tier 0 is used):**
+- Every number and unit in the card (doses, ages, cut-offs, %) must appear in the source text.
+- Every medical term (drug, disease, nerve, investigation) must appear in the source text.
+- The card's answer must be the PDF's answer key.
+- A length limit applies.
+- Each card is labelled "Condensed from your PDF" with a **View source** link, and you can edit or delete it.
+
+**Limits, stated plainly:**
+- No check catches everything. A model could still pair two correct facts the wrong way round. Keeping cards short and showing the source keeps this rare and easy to spot.
+- If a question has **no explanation** in the PDF, there's nothing to summarise. In that case the app shows only the answer and no AI card is made offline.
+- **Speed on the Narzo (Helio G85) is not measured yet.** That's the first experiment in Phase 4. Overnight batching makes even slow speeds fine.
+
+**About "Mirage":** it's Cactus Compute's 22 MB on-device **vision** model (released Nov 2026), for object detection, OCR and segmentation. It can't write or summarise text, so it isn't right for cards. It could help later with finding the labels on anatomy diagrams for hide-the-label quizzes (Phase 5).
+
+---
+
+## 6c. AI-written MCQs from your textbooks and notes (MedGemma or others)
+
+**Short answer:** yes, but not on a 4 GB phone. Every AI question must go through checks and your review before it can appear in practice.
+
+| Where it runs | Model | Verdict |
+|---|---|---|
+| 4 GB phone (the Narzo) | MedGemma 1.5 4B (~2.4 GB int4) | ❌ Doesn't fit: only ~1.3 GB of RAM is free |
+| 4 GB phone | Gemma 3 1B (~0.5 GB) | ⚠️ Runs, but too weak to write reliable medical MCQs. Not recommended. |
+| 8 GB phone / tablet | MedGemma 1.5 4B or Gemma 4 E4B via LiteRT-LM | ✅ Overnight batches while charging. Speed not measured yet. |
+| This laptop (i3, 7.5 GB, no GPU) | MedGemma 4B Q4 GGUF via llama.cpp | ✅ Overnight, then copy the finished question bank to the phone. Stays offline. |
+| Any device + your API key | Claude / Gemini / GPT | ✅ Fastest and best quality. Sends only the passage text, never the PDF. |
+
+**How it would work:**
+1. **Import a textbook or notes PDF** into a subject folder. It's split into passages by headings (~300–800 words each) and indexed by the same topic search.
+2. **Pick what to generate from:** a folder, a topic ("bones") or a chapter, plus how many questions. The folder's own PYQs set the style.
+3. **Generate:** the prompt carries 3–5 PYQs from that folder as style examples and **one passage as the only allowed source**. The model returns the stem, 4 options, the answer, an explanation, and **the exact sentence from the passage that proves the answer**.
+4. **Checks done by code:**
+   - Valid structure and 4 distinct options.
+   - The quoted proof sentence really exists in the passage.
+   - The correct option's key terms and every number appear in the passage.
+   - It isn't a near-duplicate of a question you already have.
+5. **Blind self-check:** the model answers its own question from the passage without seeing the key. If it doesn't land on the key, the question is dropped. A second, different model is better where one is available.
+6. **Your review:** everything lands in the Review screen as **"AI · unverified"**, next to its source passage. Only questions you accept join practice. They keep an **AI** badge, and a test option can leave them out.
+
+**Limits:**
+- The hardest error to catch automatically is a distractor that is *also* correct. Your review step is what catches it.
+- Expect a good share of questions to be rejected.
+- Small models tend to write easier, recall-style questions than real PYQs.
+
+**Proposed first experiment (E1):** run MedGemma 1.5 4B (Q4) on the laptop with llama.cpp. Generate 20 MCQs from the Concept and Explanation text of `NEETPG-2026.pdf`. Measure seconds per question, how many pass the checks, and get your rating of the survivors. Then decide between laptop, 8 GB device, and API.
+- Needs: your OK to download ~2.5 GB and to accept Google's Health AI Developer Foundations terms for MedGemma (gated on Hugging Face).
+
+---
+
+## 7. Screens (phone / tablet)
+
+1. **Home:** quick question + meter (overall, last 50, today). On a tablet: question on the left, explanation on the right.
+2. **Library:** subject folders, lock toggle, Import PDF (system file picker), import progress, review badge.
+3. **Review import:** list of parsed questions with flags; edit, accept or reject; view the original page.
+4. **Test:** setup (source, count, timer, marking) → runner (question palette, mark for review, timer) → results (score with +4/−1, time, subject breakdown, answer review).
+5. **Search:** "bones" → matching questions → *Quiz on these* or *Revise* (Concept + Quick recall cards).
+6. **Revise:** revision cards and concept notes by subject and topic.
+7. **Mistakes:** wrong and guessed questions, your notes, what's due today.
+8. **Stats:** accuracy by subject, trend, time per question.
+9. **Settings:** AI providers and keys, exam preset (NEET-PG 180 Q / 3 h 30 / +4 −1, editable), backup/restore, smart search pack download.
+
+---
+
+## 8. Roadmap
+
+| Phase | Contents | Offline? |
+|---|---|---|
+| **0. Extraction test** | ✅ Done for `NEETPG-2026.pdf` (35/35) | — |
+| **1. MVP** | ✅ Gradle project; Kotlin parser + tests; import PDF → parse → review; folders + lock; quick question + meter; test mode + results | 100% |
+| **2. More sources** | ✅ topic search (FTS4 + porter stemming + medical related terms) · "Open with / Share to ExamPrep" for PDFs from Telegram or WhatsApp, other question formats, answer-key tables, ML Kit OCR for scans, figure crops for image questions, subject tagging, duplicate detection, editing questions in review, backup/restore | 100% |
+| **3. Learning loop** | ✅ topic tests · ✅ pause/resume tests · ✅ Reports (score trend, activity heatmap, accuracy by folder, test history) · Mistake notebook, FSRS, tier-0 mistake cards, Sure/50-50/Guess tap | 100% |
+| **3b. AI questions from textbooks** | Textbook/notes import as passages; experiment E1 (§6c); generator + checks + review queue | Offline (laptop or 8 GB device), cloud optional |
+| **4. AI** | On-device model download + overnight card queue (tier 1, §6b); Settings + API keys; Fix with AI, explanations, AI-written questions (checked), summaries | Offline first, cloud optional |
+| **5. Bigger devices + textbooks** | Smart search pack, textbook import + revise pages, hide-the-label diagram quizzes | Mostly |
+
+**Phase 1 results (on the Narzo 20, 2026-11-30):**
+- Import: 68 pages read in **8.1 s**; **35/35 questions identical** to the laptop prototype (stems, options, answers, all sections, pages). This retires the PdfBox-vs-MuPDF risk.
+- Checked on the phone: quick question + meter; 10-question timed test with mark-for-review, palette, submit, results (score with +4/−1, time per question); lock hides a folder's questions from practice.
+- Release APK is **8.1 MB**. No INTERNET permission; Android auto-backup is off, so nothing leaves the phone.
+- Bugs found on the device and fixed:
+  - Android's regex engine rejects the `(?U)` flag.
+  - A crash in one import could kill the whole app.
+  - A failed import blocked re-importing the same file.
+  - PDF line breaks inside explanations (fixed with display reflow).
+- Known gaps:
+  - ~~A running test is lost if Android kills the app mid-test~~ (fixed: tests save every change and resume).
+  - The review screen can accept/reject but not edit.
+  - The system file picker on this realme phone ignores *automated* taps, so testing uses a debug-only import hook (§13). Real finger taps work.
+
+---
+
+## 9. Not feasible or not worth it on a 4 GB phone
+
+- An on-device LLM for writing or parsing questions.
+- The big OCR models (PaddleOCR-VL, GLM-OCR). They take about 1 minute per page even on a laptop CPU.
+- Keeping an embedding model loaded all the time. Load it only while indexing or searching, and only if the pack was downloaded.
+- Handwriting OCR and AI-generated diagrams.
+
+---
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Different PDF formats | A rule plus a sample PDF for each format; Fix with AI as fallback |
+| Memory-based PYQs can have wrong keys (this PDF says so itself) | "Report wrong key" button; flag repeats whose keys disagree |
+| Low storage on budget phones | Small app, optional downloads; a PDF can be deleted after import and its questions stay |
+| PdfBox reads some PDFs differently from MuPDF | Compare against the prototype's output; switch to PDFium if needed |
+| Copyright | The app ships no content. Users import their own PDFs. No public sharing of extracted banks. |
+
+---
+
+## 11. Existing apps (short)
+
+- **NotebookLM:** AI quizzes from uploaded PDFs, but in the cloud, writes new questions instead of using your PYQs, and has no locked folders or exam mode.
+- **Anki:** the best spaced repetition, but not an MCQ test engine.
+- **Marrow / PrepLadder / Pre PG:** large ready-made question banks, but you can't import your own PDFs.
+- **GitHub scripts:** toy-level extractors.
+
+**No offline app turns your own PDFs into a practice bank like this**, which is the gap this app fills.
+
+---
+
+## 12. Needed from you
+
+- More PDFs in other formats: bare numbering, answer key at the end, a scanned one, one with image questions.
+- App name and package id (e.g. `com.<you>.examprep`).
+- Will it go on the Play Store eventually? The current library choices all have permissive licences, so either way works.
+- About 1 GB more free storage on the Narzo.
+
+**Added 2026-11-30 (checked on the Narzo):**
+- **Database v1 → v2 migration:** your existing 35 questions upgraded intact.
+- **Topic search:** "bones" finds 6 questions, matched words in bold, explanation-only hits labelled. *Practise these* / *Test on these* carry the topic over.
+- **Topic test:** "bones" in Test setup gives 6 questions.
+- **Pause/resume:** back or *Pause* saves the test. It survived a force-stop, and the clock didn't run while paused (06:46 → 06:44 after resuming).
+- **Reports tab:**
+  - Stat tiles.
+  - Score per test (line chart, tap a point for details).
+  - 18-week activity heatmap of questions or tests per day, with streak.
+  - Accuracy by folder, weakest first.
+  - Test history; tap one to open its results.
+- Chart colors were validated with the dataviz palette script against the app's light and dark surfaces.
+- 14 parser/search/reflow tests pass.
+
+---
+
+## 13. Developer notes
+
+```bash
+# Python prototype + fixture generation (conda env "examprep": Python 3.12, PyMuPDF)
+~/miniconda3/envs/examprep/bin/python tools/parse_pyq.py NEETPG-2026.pdf \
+  -o android/parser/src/test/resources/fixtures/neetpg2026.expected.json \
+  --dump-lines android/parser/src/test/resources/fixtures/neetpg2026.lines.json
+
+cd android
+./gradlew :parser:test          # parser + reflow tests on the laptop (parity test needs the fixtures)
+./gradlew :app:assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+# Debug builds only: import without the file picker
+adb push ../NEETPG-2026.pdf /sdcard/Android/data/com.examprep.app/files/
+adb shell am start -n com.examprep.app/.MainActivity --es debug_import NEETPG-2026.pdf --es folder "'PYQ 2026'"
+adb logcat -s ExamPrepImport     # one line per import: pages, style, questions, flagged, sections, time
+```
+
+- Toolchain: AGP 9.5.3, Gradle 9.9.3, Kotlin 2.4.21, KSP 2.3.14, Compose BOM 2026.11.01, Room 2.8.5, PdfBox-Android 2.0.27.0. compileSdk 37.1 (Compose 1.13 needs it), minSdk 26, JDK 17.
+- Fixtures contain copyrighted PDF text and are git-ignored. Don't publish them.
+- Keep `tools/parse_pyq.py` and `parser/…/McqParser.kt` in step. The parity test fails if they drift.
+
+---
+
+## Sources
+
+- Android PDF libraries: [TTSing PR #12 (PdfBox vs PDFium)](https://github.com/PedroLFerraz/TTSing/pull/12), [PdfBox-Android TextPosition](https://github.com/TomRoush/PdfBox-Android/blob/master/library/src/main/java/com/tom_roush/pdfbox/text/TextPosition.java), [fcat PDFium PR](https://github.com/heppycat/fcat/pull/3), [Pvot-Documents PR #2](https://github.com/PVOT-OSS/Pvot-Documents/pull/2)
+- ML Kit OCR: [Text recognition v2 on Android](https://developers.google.com/ml-kit/vision/text-recognition/android), [Reduce app size](https://developers.google.com/ml-kit/tips/reduce-app-size)
+- Mirage (Cactus Compute): [announcement](https://x.com/cactuscompute/status/2118761482343313844), [AlphaSignal](https://alphasignal.ai/model/cactus-compute-s-mirage-squeezes-six-vision-tasks-into-a-22-mb-phone-model), [model notes](https://ai-opensource.com/models/mirage/)
+- MedGemma on device: [MedGemma 1.5 4B LiteRT](https://huggingface.co/litert-community/MedGemma-1.5-4B-IT), [MedGemma 1.5 + LiteRT blog](https://ai4medresearch.github.io/blog/2026/medgemma1-5)
+- Small models for summarisation: [mobile LLM comparison](https://www.promptquorum.com/power-local-llm/mobile-llm-models-phi4-gemma-smollm), [on-device AI 2026 guide](https://www.aimagicx.com/blog/on-device-ai-models-local-llm-guide-2026), [FaithBench](https://arxiv.org/pdf/2410.13210)
+- On-device LLMs: [LiteRT-LM blog](https://developers.googleblog.com/blazing-fast-on-device-genai-with-litert-lm/), [On-device AI on Android 2026](https://www.forasoft.com/blog/article/neural-networks-on-android-369), [Gemma 4 on Android guide](https://dev.to/rahul_patwa_f99f19cd1519b/gemma-4-on-android-complete-developer-guide-to-on-device-ai-f5b)
+- Embeddings on device: [EmbeddingGemma](https://developers.googleblog.com/introducing-embeddinggemma/), [EmbeddingGemma 2](https://developers.googleblog.com/google-ai-edge-with-embeddinggemma-2/), [LiteRT-LM embedding models](https://developers.google.com/edge/litert-lm/embedding_models), [NeonLib Android retrieval](https://discuss.ai.google.dev/t/neonlib-on-device-android-document-retrieval-with-embeddinggemma-and-litert/197847)
+- Big OCR models' CPU speed: [Kalamu issue #105](https://github.com/fmadore/Kalamu/issues/105), [vdf.ai local OCR](https://vdf.ai/blog/best-local-ocr-models/)
+- Quality of AI-written medical MCQs: [PLOS ONE meta-analysis](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12758716/), [NUS TAPS commentary](https://medicine.nus.edu.sg/taps/?p=73257)
+- NotebookLM quizzes: [Google Workspace update](https://workspaceupdates.googleblog.com/2025/09/flashcards-quizzes-reports-notebook-lm-google-education.html)
+- Gemini free tier: [pricing](https://ai.google.dev/gemini-api/docs/pricing)
