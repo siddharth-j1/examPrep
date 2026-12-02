@@ -23,7 +23,7 @@ import kotlinx.serialization.json.Json
         QuestionFts::class,
         ExamEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -43,8 +43,27 @@ abstract class AppDatabase : RoomDatabase() {
                         db.execSQL("PRAGMA foreign_keys = ON") // deleting a folder cascades to its PDFs and questions
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
+
+        /**
+         * v5: where each question is in its PDF (for the original snippet in review), option pictures,
+         * and the import queue (picked file's address, read attempts). Columns only. From schemas/5.json.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "ALTER TABLE `documents` ADD COLUMN `sourceUri` TEXT",
+                    "ALTER TABLE `documents` ADD COLUMN `attempts` INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE `questions` ADD COLUMN `optionImages` TEXT NOT NULL DEFAULT '[]'",
+                    "ALTER TABLE `questions` ADD COLUMN `y` REAL NOT NULL DEFAULT 0",
+                    "ALTER TABLE `questions` ADD COLUMN `endPage` INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE `questions` ADD COLUMN `endY` REAL NOT NULL DEFAULT 1",
+                    "ALTER TABLE `questions` ADD COLUMN `x0` REAL NOT NULL DEFAULT 0",
+                    "ALTER TABLE `questions` ADD COLUMN `x1` REAL NOT NULL DEFAULT 1",
+                ).forEach(db::execSQL)
+            }
+        }
 
         /**
          * v4: question pictures, PDF tags (subject/topic…), the PDF's own answer text, user filing

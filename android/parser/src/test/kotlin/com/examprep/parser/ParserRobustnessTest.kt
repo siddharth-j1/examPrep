@@ -284,6 +284,105 @@ class ParserRobustnessTest {
         assertTrue("image found, so not flagged", qs.none { "mentions_image" in it.flags })
     }
 
+    @Test
+    fun region_coversQuestionToAnswer_inItsColumn() {
+        val qs = McqParser.parse(
+            listOf(
+                TextLine(1, 0.10f, "Q.1. Longest bone?", x0 = 0.55f, x1 = 0.9f),
+                TextLine(1, 0.12f, "A. Femur", x0 = 0.55f, x1 = 0.7f), TextLine(1, 0.14f, "B. Tibia", x0 = 0.55f, x1 = 0.7f),
+                TextLine(1, 0.16f, "Ans: A", x0 = 0.55f, x1 = 0.65f),
+                TextLine(1, 0.18f, "Explanation: femur.", x0 = 0.55f, x1 = 0.9f),
+                TextLine(1, 0.50f, "Q.2. Next?", x0 = 0.55f, x1 = 0.9f),
+                TextLine(1, 0.52f, "A. x", x0 = 0.55f, x1 = 0.7f), TextLine(1, 0.54f, "B. y", x0 = 0.55f, x1 = 0.7f),
+                TextLine(2, 0.10f, "Answer: B", x0 = 0.55f, x1 = 0.7f),
+            ),
+        ).questions
+        val q1 = qs[0]
+        assertEquals(1, q1.endPage)
+        assertEquals("ends where the explanation starts", 0.18f, q1.endY, 0.0001f)
+        assertEquals(0.55f, q1.x0, 0.0001f)
+        assertEquals(0.9f, q1.x1, 0.0001f)
+        assertEquals("answer on the next page", 2, qs[1].endPage)
+    }
+
+    /**
+     * NEET PG 2025 recall style: "Q." without numbers, the answer only in bold, pictures under the
+     * options (sometimes on the next page), and numbered "Q1." questions later in the same PDF.
+     */
+    @Test
+    fun unnumberedQuestions_boldAnswers_picturesAfterOptions_mixedNumbering() {
+        val qs = McqParser.parse(
+            listOf(
+                TextLine(2, 0.09f, "Anatomy", bold = true),
+                TextLine(2, 0.14f, "Q. The image below highlights the jugular foramen. Which does NOT pass through it?"),
+                TextLine(2, 0.17f, "A. Hypoglossal nerve", bold = true), TextLine(2, 0.19f, "B. Accessory nerve"),
+                TextLine(2, 0.21f, "C. Glossopharyngeal nerve"), TextLine(2, 0.23f, "D. Vagus nerve"),
+                TextLine(2, 0.26f, "", image = 0),
+                TextLine(2, 0.73f, "Q. The image shows a congenital cardiac defect. Which arch?"),
+                TextLine(2, 0.77f, "A. Right 4th"), TextLine(2, 0.79f, "B. Left 6th", bold = true),
+                TextLine(2, 0.81f, "C. Right 6th"), TextLine(2, 0.83f, "D. Left 4th"),
+                TextLine(3, 0.09f, "", image = 1),
+                TextLine(3, 0.57f, "Q. Which is NOT a component of the vagus nerve?"),
+                TextLine(3, 0.61f, "A. GVA"), TextLine(3, 0.63f, "B. GSE", bold = true), TextLine(3, 0.65f, "C. GVE"), TextLine(3, 0.67f, "D. GSA"),
+                TextLine(3, 0.90f, "", image = 2), // lecture slide explaining the answer: not a question picture
+                TextLine(4, 0.38f, "Medicine", bold = true),
+                TextLine(4, 0.41f, "Q1. Sodium corrected too fast. Next investigation?"),
+                TextLine(4, 0.47f, "A. MRI Head", bold = true), TextLine(4, 0.49f, "B. LP"), TextLine(4, 0.51f, "C. BAER"), TextLine(4, 0.53f, "D. EEG"),
+                TextLine(4, 0.84f, "Q2. Which is not seen in this patient?"),
+                TextLine(4, 0.88f, "A. Murmur"), TextLine(4, 0.90f, "B. Stroke risk"), TextLine(4, 0.92f, "C. Absent a wave", bold = true), TextLine(4, 0.94f, "D. RHF"),
+            ),
+        ).questions
+        assertEquals(5, qs.size)
+        assertEquals(listOf(0, 1, 1, 0, 2), qs.map { it.answerIndex })
+        assertEquals(listOf(listOf(0), listOf(1), emptyList(), emptyList(), emptyList()), qs.map { it.images })
+        assertEquals(listOf(2), qs[2].explanationImages)
+        assertEquals(listOf("Anatomy", "Anatomy", "Anatomy", "Medicine", "Medicine"), qs.map { it.meta["subject"] })
+        assertEquals(listOf(1, 2, 3, 1, 2), qs.map { it.number })
+        assertTrue(qs.all { it.flags.isEmpty() })
+    }
+
+    @Test
+    fun optionsThatArePictures_keepTheirPictures() {
+        // Pictures are placed at their bottom edge, so each comes right after the letter beside it.
+        val q = McqParser.parse(
+            listOf(
+                TextLine(1, 0.48f, "Q. At point c what is the length tension relationship of sarcomere?"),
+                TextLine(1, 0.70f, "", image = 0), // the graph with point c
+                TextLine(1, 0.76f, "A."), TextLine(1, 0.77f, "", image = 1),
+                TextLine(1, 0.83f, "B."), TextLine(1, 0.84f, "", image = 2),
+                TextLine(1, 0.88f, "C.", bold = true), TextLine(1, 0.89f, "", image = 3),
+                TextLine(2, 0.10f, "D."), TextLine(2, 0.13f, "", image = 4),
+                TextLine(2, 0.50f, "Q. Next question?"),
+                TextLine(2, 0.52f, "A. x", bold = true), TextLine(2, 0.54f, "B. y"),
+            ),
+        ).questions.first()
+        assertEquals(listOf(0), q.images)
+        assertEquals(listOf(listOf(1), listOf(2), listOf(3), listOf(4)), q.optionImages)
+        assertEquals(2, q.answerIndex)
+        assertEquals(emptyList<String>(), q.flags)
+    }
+
+    @Test
+    fun colouredOrTickedOption_isTheAnswer_butNotWhenEverythingIsStyled() {
+        val green = 0x1B8F3A
+        val coloured = parse2(
+            TextLine(1, 0.10f, "Q.1. Longest bone?"),
+            TextLine(1, 0.12f, "a) Femur", color = green), TextLine(1, 0.14f, "b) Tibia"), TextLine(1, 0.16f, "c) Ulna"),
+        )
+        assertEquals(0, coloured.answerIndex)
+        val ticked = parse("Q.1. Longest bone?", "a) Tibia", "b) Femur ✓", "c) Ulna").single()
+        assertEquals(1, ticked.answerIndex)
+        assertEquals("Femur", ticked.options[1])
+        val allBold = parse2(
+            TextLine(1, 0.10f, "Q.1. Longest bone?"),
+            TextLine(1, 0.12f, "a) Femur", bold = true), TextLine(1, 0.14f, "b) Tibia", bold = true), TextLine(1, 0.16f, "c) Ulna", bold = true),
+        )
+        assertNull(allBold.answerIndex)
+        assertEquals(listOf("no_answer"), allBold.flags)
+    }
+
+    private fun parse2(vararg l: TextLine) = McqParser.parse(l.toList()).questions.single()
+
     // ------------------------------------------------------------ text normalisation & layout
 
     @Test

@@ -148,6 +148,7 @@ fun QuestionBlock(
     onChoose: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
     images: List<String> = emptyList(),
+    optionImages: List<String> = emptyList(),
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -158,6 +159,7 @@ fun QuestionBlock(
             OptionCard(
                 letter = ('A' + i).toString(),
                 text = text,
+                image = optionImages.getOrNull(i)?.takeIf { it.isNotEmpty() },
                 state = when {
                     reveal && i == answerIndex -> OptionState.CORRECT
                     reveal && i == chosen -> OptionState.WRONG
@@ -173,7 +175,7 @@ fun QuestionBlock(
 enum class OptionState { NORMAL, SELECTED, CORRECT, WRONG }
 
 @Composable
-private fun OptionCard(letter: String, text: String, state: OptionState, onClick: (() -> Unit)?) {
+private fun OptionCard(letter: String, text: String, image: String?, state: OptionState, onClick: (() -> Unit)?) {
     val answer = LocalAnswerColors.current
     val scheme = MaterialTheme.colorScheme
     val (container, content, accent) = when (state) {
@@ -197,7 +199,11 @@ private fun OptionCard(letter: String, text: String, state: OptionState, onClick
                 )
             }
             Spacer(Modifier.size(12.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // An option that is a picture ("A. [graph]") shows the picture.
+                image?.let { QuestionImages(listOf(it)) }
+                if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
     val shape = RoundedCornerShape(12.dp)

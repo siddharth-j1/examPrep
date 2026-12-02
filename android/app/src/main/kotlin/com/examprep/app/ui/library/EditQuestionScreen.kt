@@ -44,6 +44,7 @@ import com.examprep.app.data.ExamRepository
 import com.examprep.app.data.QStatus
 import com.examprep.app.data.QuestionDetail
 import com.examprep.app.ui.common.AppScaffold
+import com.examprep.app.ui.common.PdfSnippet
 import com.examprep.app.ui.common.QuestionImages
 import com.examprep.app.ui.common.QuestionPlaceRow
 import com.examprep.app.ui.common.appViewModel
@@ -58,10 +59,12 @@ class EditQuestionViewModel(private val repo: ExamRepository, questionId: Long) 
         repo.questionDetail(questionId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // The draft lives here so it survives rotation.
-    var loaded = false
+    // Observable, so the screen redraws once the draft is filled in.
+    var loaded by mutableStateOf(false)
         private set
     var stem by mutableStateOf("")
     val options = mutableStateListOf<String>()
+    val optionImages = mutableStateListOf<String>() // "" = no picture; same length as options
     var answer by mutableStateOf<Int?>(null)
 
     fun load(d: QuestionDetail) {
@@ -70,11 +73,19 @@ class EditQuestionViewModel(private val repo: ExamRepository, questionId: Long) 
         stem = d.question.stem
         options.clear()
         options.addAll(d.question.options.ifEmpty { listOf("", "", "", "") })
+        optionImages.clear()
+        optionImages.addAll(options.indices.map { d.question.optionImages.getOrNull(it).orEmpty() })
         answer = d.question.answerIndex?.takeIf { it in options.indices }
+    }
+
+    fun addOption() {
+        options.add("")
+        optionImages.add("")
     }
 
     fun removeOption(i: Int) {
         options.removeAt(i)
+        optionImages.removeAt(i)
         answer = answer?.let { a -> if (a == i) null else if (a > i) a - 1 else a }
     }
 
@@ -82,12 +93,19 @@ class EditQuestionViewModel(private val repo: ExamRepository, questionId: Long) 
         get() = buildList {
             if (stem.isBlank()) add("Write the question")
             if (options.size < 2) add("Add at least two options")
-            if (options.any { it.isBlank() }) add("Fill in or remove empty options")
+            if (options.indices.any { options[it].isBlank() && optionImages[it].isEmpty() }) add("Fill in or remove empty options")
             if (answer == null) add("Tap the circle next to the correct option")
         }
 
     suspend fun save(d: QuestionDetail): Boolean =
-        repo.saveCorrection(d.question.copy(stem = stem, options = options.toList(), answerIndex = answer))
+        repo.saveCorrection(
+            d.question.copy(
+                stem = stem,
+                options = options.toList(),
+                optionImages = optionImages.toList().takeIf { o -> o.any { it.isNotEmpty() } } ?: emptyList(),
+                answerIndex = answer,
+            ),
+        )
 
     suspend fun reject(d: QuestionDetail) = repo.setQuestionStatus(d.question.id, QStatus.REJECTED)
 }
@@ -124,11 +142,9 @@ fun EditQuestionScreen(questionId: Long, onBack: () -> Unit, onOpenPdf: (docId: 
                         d.question.answerText?.let {
                             Text("The PDF's answer: “$it”", style = MaterialTheme.typography.bodyMedium)
                         }
-                        TextButton(onClick = { onOpenPdf(d.question.documentId, d.question.page) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                            Text("Open page ${d.question.page} of the PDF")
-                        }
                     }
                 }
+                PdfSnippet(d.question)
                 QuestionImages(d.question.images)
 
                 OutlinedTextField(
@@ -144,6 +160,9 @@ fun EditQuestionScreen(questionId: Long, onBack: () -> Unit, onOpenPdf: (docId: 
                     color = MaterialTheme.colorScheme.primary,
                 )
                 vm.options.forEachIndexed { i, text ->
+                    vm.optionImages.getOrNull(i)?.takeIf { it.isNotEmpty() }?.let { pic ->
+                        QuestionImages(listOf(pic), Modifier.padding(start = 48.dp, end = 48.dp))
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = vm.answer == i, onClick = { vm.answer = i })
                         OutlinedTextField(
@@ -158,7 +177,7 @@ fun EditQuestionScreen(questionId: Long, onBack: () -> Unit, onOpenPdf: (docId: 
                     }
                 }
                 if (vm.options.size < 8) {
-                    TextButton(onClick = { vm.options.add("") }) {
+                    TextButton(onClick = { vm.addOption() }) {
                         Icon(Icons.Filled.Add, null)
                         Text("Add option")
                     }

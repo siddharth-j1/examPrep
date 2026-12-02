@@ -41,7 +41,10 @@ object ReadingOrder {
             for (l in row.sortedBy { it.x0 }) {
                 val prev = out.lastOrNull()
                 if (prev != null && prev.image == null && l.image == null && l.x0 - prev.x1 < JOIN_GAP && side(prev) == side(l)) {
-                    out[out.lastIndex] = prev.copy(text = prev.text + " " + l.text, x1 = l.x1, bold = prev.bold && l.bold)
+                    out[out.lastIndex] = prev.copy(
+                        text = prev.text + " " + l.text, x1 = l.x1, bold = prev.bold && l.bold,
+                        color = prev.color.takeIf { it == l.color },
+                    )
                 } else out += l
             }
             out

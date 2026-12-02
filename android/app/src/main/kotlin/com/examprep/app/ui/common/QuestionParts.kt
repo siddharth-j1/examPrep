@@ -78,6 +78,10 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.examprep.app.container
 import com.examprep.app.data.QuestionDetail
+import com.examprep.app.data.QuestionEntity
+import com.examprep.app.pdf.PdfPages
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -194,6 +198,65 @@ fun ZoomableBitmap(bitmap: ImageBitmap, modifier: Modifier = Modifier) {
     }
 }
 
+// ======================= the original, as printed =======================
+
+private data class SnippetPart(val page: Int, val x0: Float, val y0: Float, val x1: Float, val y1: Float)
+
+/** The page regions a question covers, from its first line to its answer (at most 3 pages). */
+private fun snippetParts(q: QuestionEntity): List<SnippetPart> {
+    val column = q.x1 - q.x0 < 0.75f // its column on a two-column page
+    val x0 = if (column) (q.x0 - 0.02f).coerceAtLeast(0f) else 0.02f
+    val x1 = if (column) (q.x1 + 0.02f).coerceAtMost(1f) else 0.98f
+    // Read by an older version (no position saved): the whole page.
+    if (q.endPage < q.page || q.endPage == 0) return listOf(SnippetPart(q.page, 0f, 0.03f, 1f, 0.97f))
+    return (q.page..minOf(q.endPage, q.page + 2)).mapNotNull { p ->
+        val y0 = if (p == q.page) (q.y - 0.012f).coerceAtLeast(0f) else 0.04f
+        val y1 = if (p == q.endPage) (q.endY + 0.004f).coerceAtMost(1f) else 0.96f
+        if (y1 - y0 < 0.01f) null else SnippetPart(p, x0, y0, x1, y1)
+    }
+}
+
+/**
+ * The question exactly as printed in its PDF (question, options, answer), to check what was read.
+ * Tap it to open that page.
+ */
+@Composable
+fun PdfSnippet(q: QuestionEntity, modifier: Modifier = Modifier) {
+    val repo = LocalContext.current.container.repository
+    val nav = LocalQuestionNav.current
+    val widthPx = with(LocalDensity.current) { (LocalConfiguration.current.screenWidthDp.dp - 32.dp).roundToPx() }.coerceIn(320, 1400)
+    val parts by produceState<List<ImageBitmap>?>(null, q.id, q.page, q.endPage, q.y, q.endY) {
+        val file = repo.pdfFileFor(q.documentId)
+        value = if (file == null) emptyList() else snippetParts(q).mapNotNull { p ->
+            PdfPages.region(file, p.page, p.x0, p.y0, p.x1, p.y1, widthPx)?.asImageBitmap()
+        }
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            "As printed in the PDF · page ${q.page} (tap to open)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.secondary,
+        )
+        when (val ps = parts) {
+            null -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
+            else -> if (ps.isEmpty()) {
+                Text("The PDF file isn't available.", style = MaterialTheme.typography.bodySmall)
+            } else ps.forEach { b ->
+                Image(
+                    b,
+                    contentDescription = "The question as printed in the PDF",
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height)
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+                        .background(Color.White)
+                        .clickable { nav.openPdf(q.documentId, q.page) },
+                )
+            }
+        }
+    }
+}
+
 // ======================= subject / topic =======================
 
 /**
@@ -209,8 +272,10 @@ fun QuestionPlaceRow(questionId: Long, modifier: Modifier = Modifier) {
     val nav = LocalQuestionNav.current
     val scope = rememberCoroutineScope()
     var refiling by rememberSaveable { mutableStateOf(false) }
+    var original by rememberSaveable(questionId) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AssistChip(
             onClick = { refiling = true },
             label = {
@@ -224,6 +289,10 @@ fun QuestionPlaceRow(questionId: Long, modifier: Modifier = Modifier) {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Question options") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Change subject or topic") }, onClick = { menu = false; refiling = true })
+                DropdownMenuItem(
+                    text = { Text(if (original) "Hide the original" else "Show original in PDF") },
+                    onClick = { menu = false; original = !original },
+                )
                 DropdownMenuItem(text = { Text("Correct this question") }, onClick = { menu = false; nav.edit(questionId) })
                 DropdownMenuItem(
                     text = { Text("See in PDF (page ${d.question.page})") },
@@ -241,6 +310,8 @@ fun QuestionPlaceRow(questionId: Long, modifier: Modifier = Modifier) {
                 )
             }
         }
+    }
+    if (original) PdfSnippet(d.question, Modifier.padding(top = 4.dp))
     }
     if (refiling) RefileDialog(d, onDismiss = { refiling = false })
 }

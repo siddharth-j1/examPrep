@@ -1,6 +1,12 @@
 package com.examprep.app.ui.library
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +68,7 @@ import com.examprep.app.data.QStatus
 import com.examprep.app.data.QuestionEntity
 import com.examprep.app.ui.common.AppScaffold
 import com.examprep.app.ui.common.EmptyState
+import com.examprep.app.ui.common.PdfSnippet
 import com.examprep.app.ui.common.QuestionBlock
 import com.examprep.app.ui.common.appViewModel
 import com.examprep.app.ui.common.flagLabel
@@ -263,6 +270,7 @@ class FolderViewModel(private val repo: ExamRepository, private val folderId: Lo
 
     fun import(uris: List<Uri>) = repo.startImports(folderId, uris)
     fun reread(docId: Long) = repo.reread(docId)
+    fun retry(doc: DocumentEntity) = repo.retry(doc)
     fun setFolderLocked(locked: Boolean) = viewModelScope.launch { repo.setFolderLocked(folderId, locked) }
     fun setDocLocked(id: Long, locked: Boolean) = viewModelScope.launch { repo.setDocumentLocked(id, locked) }
     fun delete(doc: DocumentEntity) = viewModelScope.launch { repo.deleteDocument(doc) }
@@ -283,6 +291,18 @@ fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit, o
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.import(uris)
     }
+    // Android 13+: the reading progress notification needs permission (asked once; reading works either way).
+    val context = LocalContext.current
+    var askedNotifications by rememberSaveable { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        picker.launch(arrayOf("application/pdf"))
+    }
+    fun pickPdfs() {
+        val needsAsk = Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsAsk) { askedNotifications = true; notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        else picker.launch(arrayOf("application/pdf"))
+    }
 
     AppScaffold(
         title = folder?.name ?: "",
@@ -291,7 +311,7 @@ fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit, o
         snackbarHostState = snackbar,
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { picker.launch(arrayOf("application/pdf")) },
+                onClick = { pickPdfs() },
                 icon = { Icon(Icons.Filled.Add, null) },
                 text = { Text("Import PDFs") },
             )
@@ -323,6 +343,7 @@ fun FolderScreen(folderId: Long, onBack: () -> Unit, onReview: (Long) -> Unit, o
                         onReview = { onReview(d.doc.id) },
                         onOpen = { onOpenPdf(d.doc.id) },
                         onReread = { rereading = d.doc.id },
+                        onRetry = { vm.retry(d.doc) },
                     )
                 }
             }
@@ -366,9 +387,11 @@ private fun DocumentRow(
     onReview: () -> Unit,
     onOpen: () -> Unit,
     onReread: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val busy = d.doc.status == DocStatus.IMPORTING
+    val failed = d.doc.status == DocStatus.FAILED
     Card(onClick = onOpen, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -387,13 +410,18 @@ private fun DocumentRow(
                     )
                     LockLabel(d.doc.locked)
                 }
+                if (busy && progress == null) {
+                    // Still waiting in the queue: can be cancelled.
+                    IconButton(onClick = onDelete) { Icon(Icons.Filled.Close, "Cancel importing ${d.doc.displayName}") }
+                }
                 if (!busy) {
-                    LockSwitch(d.doc.locked, onLock)
+                    if (!failed) LockSwitch(d.doc.locked, onLock)
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More for ${d.doc.displayName}") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (failed) DropdownMenuItem(text = { Text("Try again") }, onClick = { menu = false; onRetry() })
                             DropdownMenuItem(text = { Text("Open PDF") }, onClick = { menu = false; onOpen() })
-                            DropdownMenuItem(text = { Text("Read again (newest reader)") }, onClick = { menu = false; onReread() })
+                            if (!failed) DropdownMenuItem(text = { Text("Read again (newest reader)") }, onClick = { menu = false; onReread() })
                             DropdownMenuItem(text = { Text("Delete PDF") }, onClick = { menu = false; onDelete() })
                         }
                     }
@@ -407,6 +435,9 @@ private fun DocumentRow(
                 } else {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
                 }
+            }
+            if (failed) {
+                TextButton(onClick = onRetry) { Text("Try again") }
             }
             if (d.pending > 0) {
                 TextButton(onClick = onReview) { Text("Review ${d.pending} flagged question${if (d.pending == 1) "" else "s"}") }
@@ -490,17 +521,18 @@ private fun ReviewCard(q: QuestionEntity, onAccept: () -> Unit, onReject: () -> 
                 reveal = q.answerIndex != null,
                 onChoose = null,
                 images = q.images,
+                optionImages = q.optionImages,
             )
             q.answerText?.let {
                 Text("The PDF's answer: “$it”", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = onOpenPdf, contentPadding = PaddingValues(0.dp)) { Text("See page ${q.page} of the PDF") }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("Reject") }
-                OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) { Text("Correct") }
-                Button(onClick = onAccept, enabled = q.isUsable(), modifier = Modifier.weight(1f)) {
-                    Text(if (q.isUsable()) "Accept" else "No answer")
-                }
+            PdfSnippet(q)
+            // Three equal buttons that fit a 360 dp phone: short labels, tight padding, one line.
+            val pad = PaddingValues(horizontal = 6.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onReject, contentPadding = pad, modifier = Modifier.weight(1f)) { Text("Reject", maxLines = 1) }
+                OutlinedButton(onClick = onEdit, contentPadding = pad, modifier = Modifier.weight(1f)) { Text("Correct", maxLines = 1) }
+                Button(onClick = onAccept, enabled = q.isUsable(), contentPadding = pad, modifier = Modifier.weight(1f)) { Text("Accept", maxLines = 1) }
             }
         }
     }

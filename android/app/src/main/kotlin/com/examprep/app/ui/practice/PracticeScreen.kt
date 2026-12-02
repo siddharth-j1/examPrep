@@ -216,6 +216,7 @@ private fun PracticeQuestion(q: PoolQuestion, chosen: Int?, onChoose: (Int) -> U
         reveal = chosen != null,
         onChoose = if (chosen == null) onChoose else null,
         images = q.question.images,
+        optionImages = q.question.optionImages,
     )
     QuestionPlaceRow(q.question.id)
 }

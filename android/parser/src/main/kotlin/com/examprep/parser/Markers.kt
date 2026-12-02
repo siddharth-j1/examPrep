@@ -4,7 +4,7 @@ package com.examprep.parser
 enum class MarkerKind { QNUM, NUM, UPPER, LOWER, ROMAN }
 
 /**
- * A line-start counter: "Q.12." (QNUM 12), "QUESTION 03 / 40" (QNUM 3), "12." (NUM 12), "(b)" (LOWER 2),
+ * A line-start counter: "Q.12." (QNUM 12), "QUESTION 03 / 40" (QNUM 3), "Q." (QNUM 0: unnumbered), "12." (NUM 12), "(b)" (LOWER 2),
  * "C." (UPPER 3), "3)" (NUM 3), "(iv)" (ROMAN 4). [shape] is the punctuation around it; the same
  * counter written the same way is one [family] ("LOWER()" for "(a) (b) (c)").
  */
@@ -22,6 +22,9 @@ object Markers {
         ic,
     )
 
+    /** "Q." "Q:" "Que." "Question:" with no number: an explicit question start, numbered by position. */
+    private val qStart = Regex("""^(?:Q|Que|Ques|Question)\s*[.:)\-–]\s*(?=\S)(.*)$""", ic)
+
     /** "(a)" "a)" "a." "A:" "[1]" "1." "1)" "(iv)" "iv." "Option B:" followed by the text. Not "1.5 mg", not "e.g.". */
     private val idMarker = Regex("""^(?:(?i:option|opt|choice)\.?\s*)?([(\[]?)(\d{1,3}|[A-Ha-h]|[ivx]{1,4}|[IVX]{1,4})([)\].:])(?!\d)\s*(.*)$""")
     private val notMarker = Regex("""^(?:e\.g|i\.e|etc)\b""", ic)
@@ -29,6 +32,7 @@ object Markers {
 
     fun parse(text: String): Marker? {
         qMarker.find(text)?.let { m -> return Marker(MarkerKind.QNUM, "", m.groupValues[1].toInt(), m.groupValues[2].trim()) }
+        qStart.find(text)?.let { m -> return Marker(MarkerKind.QNUM, "", 0, m.groupValues[1].trim()) } // value 0 = unnumbered
         if (notMarker.containsMatchIn(text)) return null
         val m = idMarker.find(text) ?: return null
         val (open, id, close, rest) = m.destructured

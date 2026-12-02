@@ -360,6 +360,7 @@ private fun RunnerQuestion(state: RunnerState, q: QuestionEntity, onChoose: (Int
         reveal = false,
         onChoose = onChoose,
         images = q.images,
+        optionImages = q.optionImages,
     )
 }
 

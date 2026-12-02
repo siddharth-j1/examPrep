@@ -23,8 +23,8 @@ android {
         applicationId = "com.examprep.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.3.1"
     }
 
     signingConfigs {
@@ -93,6 +93,7 @@ dependencies {
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
+    implementation(libs.androidx.work.runtime.ktx) // PDF imports that survive the app being closed
     ksp(libs.room.compiler)
 
     implementation(libs.pdfbox.android)

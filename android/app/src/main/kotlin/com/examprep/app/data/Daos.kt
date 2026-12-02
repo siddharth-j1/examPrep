@@ -135,16 +135,16 @@ interface DocumentDao {
     @Query("UPDATE documents SET status = :status, pageCount = :pageCount, error = :error WHERE id = :id")
     suspend fun setStatus(id: Long, status: String, pageCount: Int, error: String?)
 
-    /** Reads cut short by the app being closed: a new PDF failed; a re-read PDF keeps the questions it had. */
-    @Query(
-        """
-        UPDATE documents SET
-          status = CASE WHEN EXISTS (SELECT 1 FROM questions q WHERE q.documentId = documents.id) THEN 'READY' ELSE 'FAILED' END,
-          error = CASE WHEN EXISTS (SELECT 1 FROM questions q WHERE q.documentId = documents.id) THEN NULL ELSE :error END
-        WHERE status = 'IMPORTING'
-        """,
-    )
-    suspend fun failInterrupted(error: String)
+    /** The import queue: PDFs waiting to be copied/read or being read, oldest first. */
+    @Query("SELECT * FROM documents WHERE status = 'IMPORTING' ORDER BY importedAt, id")
+    suspend fun queued(): List<DocumentEntity>
+
+    @Query("UPDATE documents SET attempts = attempts + 1 WHERE id = :id")
+    suspend fun addAttempt(id: Long)
+
+    /** Back into the queue (read again / try again). */
+    @Query("UPDATE documents SET status = 'IMPORTING', attempts = 0, error = NULL WHERE id = :id")
+    suspend fun requeue(id: Long)
 
     @Query("UPDATE documents SET locked = :locked WHERE id = :id")
     suspend fun setLocked(id: Long, locked: Boolean)

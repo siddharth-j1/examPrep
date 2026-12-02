@@ -2,6 +2,7 @@ package com.examprep.app.data
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -65,16 +66,25 @@ class ExamRepository(
 
     fun pdfFile(doc: DocumentEntity): File = File(pdfDir, doc.fileName)
     fun pdfFile(fileName: String): File = File(pdfDir, fileName)
+    suspend fun pdfFileFor(docId: Long): File? = db.documents().get(docId)?.let(::pdfFile)?.takeIf { it.isFile }
 
     /** A question picture's file ("12/img_3.jpg" → filesDir/images/12/img_3.jpg). */
     fun imageFile(path: String): File = File(imageDir, path)
     private fun docImageDir(docId: Long) = File(imageDir, docId.toString())
     private val prefs = app.getSharedPreferences("examprep", Context.MODE_PRIVATE)
 
-    /** An import that was running when the app was killed will never finish: mark it failed. Imports wait for this. */
+    /**
+     * The import queue lives in the database (documents still IMPORTING), so PDFs whose reading was
+     * cut short (Android closed the app, phone restarted) are picked up again on the next start.
+     */
     private val startupCleanup = scope.launch {
-        db.documents().failInterrupted("Import was interrupted. Delete this and import the PDF again.")
+        if (db.documents().queued().isNotEmpty()) ImportWorker.enqueue(app)
     }
+
+    /** What the background reader is doing, for its notification. */
+    data class QueueStatus(val name: String, val index: Int, val total: Int, val page: Int, val pages: Int)
+    private val _queueStatus = MutableStateFlow<QueueStatus?>(null)
+    val queueStatus: StateFlow<QueueStatus?> = _queueStatus
 
     private val _importProgress = MutableStateFlow<Map<Long, ImportProgress>>(emptyMap())
     val importProgress: StateFlow<Map<Long, ImportProgress>> = _importProgress
@@ -190,16 +200,23 @@ class ExamRepository(
     }
 
     /**
-     * Imports PDFs in the background (survives leaving the screen). Every file is copied into app
-     * storage straight away, so all of them show up at once; then they are read one at a time.
+     * Queues PDFs for import. Each one is listed at once ("Waiting to be read…"); a background job
+     * (ImportWorker, with a notification) copies and reads them one at a time, also when the screen
+     * is off or the app is closed, and resumes after the phone kills the app.
      */
     fun startImports(folderId: Long, uris: List<Uri>) {
-        scope.launch {
-            val copied = uris.mapNotNull { uri ->
-                val name = withContext(Dispatchers.IO) { displayName(uri) } ?: "document.pdf"
-                copyIn(folderId, name) { app.contentResolver.openInputStream(uri) ?: error("Can't open the selected file") }
+        scope.launch(Dispatchers.IO) {
+            startupCleanup.join()
+            for (uri in uris) {
+                // Keep read access across restarts so an interrupted copy can resume. Not every app
+                // that shares files allows it; then the copy has to happen in this session.
+                runCatching { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                val name = runCatching { displayName(uri) }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "document.pdf"
+                db.documents().insert(
+                    DocumentEntity(folderId = folderId, displayName = name, fileName = "${UUID.randomUUID()}.pdf", sourceUri = uri.toString()),
+                )
             }
-            copied.forEach { (docId, name) -> read(docId, name, reread = false) }
+            ImportWorker.enqueue(app)
         }
     }
 
@@ -213,7 +230,7 @@ class ExamRepository(
             if (exams.filterNotNull().first().isEmpty()) createExam(ExamPreset.NEET_PG.toExam(), emptyList())
             val examId = examId()
             val folderId = db.folders().idByName(examId, folderName) ?: createFolder(folderName)
-            importPdf(folderId, file.name) { file.inputStream() }
+            startImports(folderId, listOf(Uri.fromFile(file)))
         }
     }
 
@@ -225,49 +242,89 @@ class ExamRepository(
         }
     }
 
-    private suspend fun importPdf(folderId: Long, name: String, open: () -> InputStream) {
-        copyIn(folderId, name, open)?.let { (docId, n) -> read(docId, n, reread = false) }
-    }
-
-    /** Copies a PDF into app storage as a new document waiting to be read; null if it's a duplicate or unreadable. */
-    private suspend fun copyIn(folderId: Long, name: String, open: () -> InputStream): Pair<Long, String>? = withContext(Dispatchers.IO) {
-        startupCleanup.join()
-        val fileName = "${UUID.randomUUID()}.pdf"
-        val file = File(pdfDir, fileName)
-        val docId = db.documents().insert(DocumentEntity(folderId = folderId, displayName = name, fileName = fileName))
-        try {
-            val sha = copyWithSha256(open, file)
-            if (db.documents().findDuplicate(folderId, sha, exceptId = docId) != null) {
-                db.documents().delete(docId)
-                file.delete()
-                _messages.tryEmit("\"$name\" is already in this folder")
-                return@withContext null
-            }
-            db.documents().setSha(docId, sha)
-            docId to name
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.e(TAG, "Copy failed for $name", e)
-            fail(docId, 0, "Couldn't copy this PDF (${e.javaClass.simpleName}: ${e.message})")
-            null
-        }
-    }
-
     /**
      * Reads the PDF again with the current parser. Questions are matched to the ones already there
      * (by number and text), so answer history is kept; questions you corrected stay as you left them.
      */
     fun reread(docId: Long) {
         scope.launch {
-            val doc = db.documents().get(docId) ?: return@launch
-            db.documents().setStatus(docId, DocStatus.IMPORTING, doc.pageCount, null)
-            read(docId, doc.displayName, reread = true)
+            db.documents().requeue(docId)
+            ImportWorker.enqueue(app)
+        }
+    }
+
+    /** Tries a failed import again (the copy is reused if it finished, else the original is copied again). */
+    fun retry(doc: DocumentEntity) {
+        scope.launch {
+            if (doc.sha256.isEmpty() && doc.sourceUri == null) {
+                _messages.tryEmit("The copy of \"${doc.displayName}\" was incomplete. Delete it and import the PDF again.")
+                return@launch
+            }
+            db.documents().requeue(doc.id)
+            ImportWorker.enqueue(app)
+        }
+    }
+
+    /**
+     * Reads every PDF waiting in the queue, one at a time (run by ImportWorker). A PDF that keeps
+     * stopping the app is given up after [MAX_ATTEMPTS] tries instead of being retried forever.
+     */
+    suspend fun processQueue() = withContext(Dispatchers.IO) {
+        startupCleanup.join()
+        val done = HashSet<Long>()
+        try {
+            while (true) {
+                val queue = db.documents().queued().filter { it.id !in done }
+                val doc = queue.firstOrNull() ?: break
+                done += doc.id
+                _queueStatus.value = QueueStatus(doc.displayName, done.size, done.size + queue.size - 1, 0, doc.pageCount)
+                val hadQuestions = db.questions().forDocument(doc.id).isNotEmpty()
+                if (doc.attempts >= MAX_ATTEMPTS) {
+                    fail(doc.id, doc.pageCount, "Reading this PDF stopped the app $MAX_ATTEMPTS times. It may be very large or damaged.", keepQuestions = hadQuestions)
+                    continue
+                }
+                db.documents().addAttempt(doc.id)
+                if (doc.sha256.isEmpty() && !copy(doc)) continue
+                read(doc.id, doc.displayName, reread = hadQuestions) { page, pages ->
+                    _queueStatus.value = _queueStatus.value?.copy(page = page, pages = pages)
+                }
+            }
+        } finally {
+            _queueStatus.value = null
+        }
+    }
+
+    /** Copies a queued PDF into app storage; false if it's a duplicate or can't be opened (then it's resolved). */
+    private suspend fun copy(doc: DocumentEntity): Boolean {
+        val uri = doc.sourceUri?.let(Uri::parse)
+        if (uri == null) {
+            fail(doc.id, 0, "Copying this PDF was interrupted. Delete it and import the PDF again.")
+            return false
+        }
+        return try {
+            val file = pdfFile(doc)
+            val sha = copyWithSha256({ app.contentResolver.openInputStream(uri) ?: error("Can't open the selected file") }, file)
+            runCatching { app.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            if (db.documents().findDuplicate(doc.folderId, sha, exceptId = doc.id) != null) {
+                db.documents().delete(doc.id)
+                file.delete()
+                _messages.tryEmit("\"${doc.displayName}\" is already in this folder, so it wasn't added twice")
+                false
+            } else {
+                db.documents().setSha(doc.id, sha)
+                true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.e(TAG, "Copy failed for ${doc.displayName}", e)
+            fail(doc.id, 0, "Couldn't open this PDF (${e.javaClass.simpleName}). Import it again from your phone's files.")
+            false
         }
     }
 
     /** Extracts, parses and stores one PDF's questions and pictures. */
-    private suspend fun read(docId: Long, name: String, reread: Boolean) = readLock.withLock {
+    private suspend fun read(docId: Long, name: String, reread: Boolean, onPage: (Int, Int) -> Unit = { _, _ -> }) = readLock.withLock {
         withContext(Dispatchers.IO) {
             val doc = db.documents().get(docId) ?: return@withContext
             val file = pdfFile(doc)
@@ -275,6 +332,7 @@ class ExamRepository(
                 val started = System.currentTimeMillis()
                 val extraction = PdfLineExtractor.extract(file) { page, pages ->
                     _importProgress.update { it + (docId to ImportProgress(page, pages)) }
+                    onPage(page, pages)
                 }
                 val pages = extraction.pageCount
                 if (extraction.lines.none { it.image == null }) {
@@ -284,7 +342,7 @@ class ExamRepository(
                 val result = McqParser.parse(LineCleaner.clean(extraction.lines, pages))
 
                 // Pictures: only the ones a question uses are saved.
-                val used = result.questions.flatMap { it.images + it.explanationImages }.toSet()
+                val used = result.questions.flatMap { it.images + it.explanationImages + it.optionImages.flatten() }.toSet()
                 val dir = docImageDir(docId)
                 dir.deleteRecursively()
                 val crops = PdfPages.cropImages(file, extraction.images.filter { it.id in used }, dir)
@@ -323,6 +381,7 @@ class ExamRepository(
     private fun toEntity(docId: Long, q: ParsedQuestion, crops: Map<Int, File>): QuestionEntity {
         fun paths(ids: List<Int>) = ids.mapNotNull { id -> crops[id]?.let { "$docId/${it.name}" } }
         val images = paths(q.images)
+        val optionImages = q.optionImages.map { paths(it).firstOrNull() ?: "" }.takeIf { o -> o.any { it.isNotEmpty() } } ?: emptyList()
         // A picture was found but couldn't be saved: the question still needs one.
         val flags = if (q.images.isNotEmpty() && images.isEmpty() && "mentions_image" !in q.flags) q.flags + "mentions_image" else q.flags
         return QuestionEntity(
@@ -340,6 +399,12 @@ class ExamRepository(
             meta = q.meta,
             answerText = q.answerText,
             topic = q.meta["topic"],
+            optionImages = optionImages,
+            y = q.y,
+            endPage = q.endPage,
+            endY = q.endY,
+            x0 = q.x0,
+            x1 = q.x1,
         )
     }
 
@@ -361,7 +426,14 @@ class ExamRepository(
             if (match == null) { inserts += f; continue }
             old.remove(match)
             updates += when {
-                match.edited -> { kept++; match.copy(page = f.page, images = f.images, explanationImages = f.explanationImages, meta = f.meta, answerText = f.answerText) }
+                match.edited -> {
+                    kept++
+                    match.copy(
+                        page = f.page, images = f.images, explanationImages = f.explanationImages, meta = f.meta, answerText = f.answerText,
+                        optionImages = if (match.options.size == f.options.size) f.optionImages else match.optionImages,
+                        y = f.y, endPage = f.endPage, endY = f.endY, x0 = f.x0, x1 = f.x1,
+                    )
+                }
                 else -> {
                     val userTopic = match.topic != null && match.topic != match.meta["topic"]
                     val status = when {
@@ -420,7 +492,9 @@ class ExamRepository(
      */
     suspend fun saveCorrection(q: QuestionEntity): Boolean {
         val options = q.options.map { it.trim() }
-        val usable = q.stem.isNotBlank() && options.size >= 2 && options.none { it.isEmpty() } && q.answerIndex != null && q.answerIndex in options.indices
+        // An option needs text or a picture.
+        val filled = options.indices.all { options[it].isNotEmpty() || q.optionImages.getOrNull(it).orEmpty().isNotEmpty() }
+        val usable = q.stem.isNotBlank() && options.size >= 2 && filled && q.answerIndex != null && q.answerIndex in options.indices
         db.questions().update(
             q.copy(
                 stem = q.stem.trim(),
@@ -594,6 +668,7 @@ class ExamRepository(
 
     private companion object {
         const val TAG = "ExamPrepImport"
+        const val MAX_ATTEMPTS = 3
         const val KEY_ACTIVE = "activeExamId"
     }
 }

@@ -18,6 +18,8 @@ data class TextLine(
     val x0: Float = 0f,
     val x1: Float = 1f,
     val image: Int? = null,
+    /** The line's text colour as 0xRRGGBB when it isn't plain black/grey (answers are often coloured). */
+    val color: Int? = null,
 )
 
 @Serializable
@@ -32,8 +34,14 @@ data class ParsedQuestion(
     val sections: Map<String, String> = emptyMap(),
     /** Problems found by validation; a question with flags needs review before it is used. */
     val flags: List<String> = emptyList(),
-    /** Where the question starts on its page (0 = top, 1 = bottom), for attaching its images. */
+    /** Where the question starts on its page (0 = top, 1 = bottom). */
     val y: Float = 0f,
+    /** Where its answer ends: page and height. [page]/[y] to [endPage]/[endY] is the original snippet. */
+    val endPage: Int = 0,
+    val endY: Float = 1f,
+    /** Its horizontal extent (its column on a two-column page), as fractions of page width. */
+    val x0: Float = 0f,
+    val x1: Float = 1f,
     /** Tags from the PDF: "subject" (from headings), "topic", "chapter", "year"… */
     val meta: Map<String, String> = emptyMap(),
     /** The answer exactly as the PDF wrote it ("Correct Answer: Serum ceruloplasmin"), if any. */
@@ -42,6 +50,8 @@ data class ParsedQuestion(
     val images: List<Int> = emptyList(),
     /** Pictures inside the answer explanation. */
     val explanationImages: List<Int> = emptyList(),
+    /** Per option, its picture(s) when the option is a picture ("A. [graph]"); empty when none has one. */
+    val optionImages: List<List<Int>> = emptyList(),
 )
 
 enum class QuestionStyle { HEADER, QDOT, BARE }

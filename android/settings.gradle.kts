@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ExamPrep"
-include(":app", ":parser")
+include(":app", ":parser", ":pdfcheck")

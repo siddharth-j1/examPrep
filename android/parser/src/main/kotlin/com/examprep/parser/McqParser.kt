@@ -30,7 +30,10 @@ package com.examprep.parser
 object McqParser {
     private enum class Cls { MARKER, ANSWER, SECTION, META, KEY, IMAGE, TEXT }
 
-    private class L(val page: Int, val y: Float, val text: String, val bold: Boolean, val image: Int?) {
+    private class L(
+        val page: Int, val y: Float, val text: String, val bold: Boolean, val image: Int?,
+        val x0: Float = 0f, val x1: Float = 1f, val color: Int? = null,
+    ) {
         var marker: Marker? = null
         var cls = if (image != null) Cls.IMAGE else Cls.TEXT
         var value = ""          // ANSWER: the answer as written · SECTION: inline text · META: value
@@ -68,7 +71,17 @@ object McqParser {
     )
     private val answerIdRx = Regex("""^(?:option\s+|choice\s+)?[(\[]?([A-Ha-h]|[1-8])[)\].]?(?![\p{L}\p{N}])\s*(.*)$""", IC)
     private val softHyphen = Regex("""([\p{L}\p{N}])- ([\p{L}\p{N}])""") // "hypothala- mic" → "hypothalamic"
-    private val imageHint = Regex("""\b(image|figure|shown below|picture|x-ray shown|photograph|ecg shows|identify)\b""", IC)
+    /**
+     * The question points at a picture: "the image", "shown", "marked A", "point c", "the following
+     * ECG". Clinical words alone ("a 12-lead ECG confirms", "mitotic figures") are not pointers.
+     */
+    private val imageHint = Regex(
+        """\b(images?|pictures?|photo(?:graph)?s?|diagrams?|graphs?|charts?|shown|depicted|marked|labell?ed|arrows?|""" +
+            """identify|spotters?|point\s+[a-e]|structures?\s+[a-e]|fig\.?\s*\d|(?:the|this|in)\s+figure|""" +
+            """(?:this|these|the\s+following|following|given|above|below)\s+(?:ecg|x-?rays?|radiographs?|ct|mri|scans?|""" +
+            """specimens?|instruments?|tracings?|smears?|slides?|lesions?|photos?))\b""",
+        IC,
+    )
     private val endsSentence = Regex("""[.?!]["')\]]?$""")
     private val unfinished = Regex(
         """(?:[,;:(/&\-–]|\b(?:and|or|of|the|with|without|to|in|for|by|a|an|from|at|on|is|are|than|as|into|via|vs\.?))$""",
@@ -285,9 +298,9 @@ object McqParser {
 
     fun parse(input: List<TextLine>): ParseResult {
         val lines = input.flatMap { tl ->
-            if (tl.image != null) return@flatMap listOf(L(tl.page, tl.y, "", false, tl.image))
+            if (tl.image != null) return@flatMap listOf(L(tl.page, tl.y, "", false, tl.image, tl.x0, tl.x1))
             val t = TextNormalizer.clean(tl.text)
-            if (t.isEmpty()) emptyList() else Markers.splitInlineOptions(t).map { L(tl.page, tl.y, it, tl.bold, null) }
+            if (t.isEmpty()) emptyList() else Markers.splitInlineOptions(t).map { L(tl.page, tl.y, it, tl.bold, null, tl.x0, tl.x1, tl.color) }
         }
         lines.forEach(::classify)
         markKeyBlocks(lines)
@@ -350,7 +363,9 @@ object McqParser {
         for ((k, q) in qs.withIndex()) {
             val end = qs.getOrNull(k + 1)?.start ?: lines.size
             val startLine = lines[q.start]
-            val number = if (q.numbered) startLine.marker!!.value else (out.lastOrNull()?.number ?: 0) + 1
+            // "Q." without a number, or no marker at all: numbered by position.
+            val written = if (q.numbered) startLine.marker!!.value else 0
+            val number = if (written > 0) written else (out.lastOrNull()?.number ?: 0) + 1
             val b = Built(number, startLine.page, startLine.y)
             b.meta.putAll(pendingMeta)
             subject?.let { b.meta.putIfAbsent("subject", it) }
@@ -364,7 +379,9 @@ object McqParser {
                 val l = lines[i]
                 when (l.cls) {
                     Cls.META -> b.meta[l.key] = l.value
-                    Cls.IMAGE -> b.images += l.image!!
+                    // Without options, the "stem" runs to the next question: after its first
+                    // picture, more pictures are explanations (e.g. a lecture slide).
+                    Cls.IMAGE -> if (q.run == null && b.images.isNotEmpty()) b.explanationImages += l.image!! else b.images += l.image!!
                     Cls.KEY -> Unit
                     else -> stemParts += l.text
                 }
@@ -377,24 +394,37 @@ object McqParser {
                 for ((j, m) in run.members.withIndex()) {
                     val isLast = j == run.members.lastIndex
                     val parts = mutableListOf(lines[m].marker!!.rest)
+                    val pictures = mutableListOf<Int>()
                     var i = m + 1
                     if (!isLast) {
                         // Everything up to the next option belongs to this one.
                         while (i < run.members[j + 1]) {
                             val l = lines[i]
                             when (l.cls) {
-                                Cls.IMAGE -> b.images += l.image!!
+                                Cls.IMAGE -> pictures += l.image!!
                                 Cls.TEXT, Cls.MARKER -> parts += l.text
                                 else -> Unit
                             }
                             i++
                         }
                     } else {
-                        // After the last option, only lines that clearly continue it.
-                        while (i < end && continuesOption(lines, i, parts.joinToString(" ").trim(), layout)) { parts += lines[i].text; i++ }
+                        // After the last option, only lines that clearly continue it, or its picture
+                        // when the option has no text ("D. [graph]").
+                        while (i < end) {
+                            val l = lines[i]
+                            if (l.cls == Cls.IMAGE && parts.all { it.isBlank() } && pictures.isEmpty()) { pictures += l.image!!; i++; continue }
+                            if (!continuesOption(lines, i, parts.joinToString(" ").trim(), layout)) break
+                            parts += l.text; i++
+                        }
                     }
-                    b.options += joinText(parts.filter { it.isNotEmpty() })
-                    b.optionBold += lines[m].bold
+                    // A picture in an option's place with no text is the option ("A. [graph]");
+                    // next to text it is part of the question.
+                    val text0 = joinText(parts.filter { it.isNotEmpty() })
+                    if (text0.isEmpty()) b.optionImages += pictures.toList() else { b.optionImages += emptyList<Int>(); b.images += pictures }
+                    val text = text0
+                    val ticked = tick.containsMatchIn(text)
+                    b.options += if (ticked) tick.replace(text, "").trim() else text
+                    b.optionStyle += OptionStyle(lines[m].bold, lines[m].color, ticked)
                     tailStart = i
                 }
             }
@@ -418,17 +448,20 @@ object McqParser {
                 }
             }
             readTail(lines, tailStart, tailEnd, b)
+            b.region(lines, q.start, maxOf(tailStart, b.answerEnd + 1).coerceAtMost(end))
 
             // Pictures between two questions: the next one's if it talks about a picture and has
             // none of its own, otherwise part of the previous one's explanation.
-            if (pendingImages.isNotEmpty()) {
-                if (b.images.isEmpty() && imageHint.containsMatchIn(b.stem)) b.images.addAll(0, pendingImages)
-                else out.lastOrNull()?.explanationImages?.addAll(pendingImages)
-            }
+            if (pendingImages.isNotEmpty()) placeBetween(pendingImages, out.lastOrNull(), b)
             pendingImages = trailingImages
             out += b
         }
-        out.lastOrNull()?.explanationImages?.addAll(pendingImages)
+        // Pictures after the last question.
+        out.lastOrNull()?.let { last ->
+            if (pendingImages.isEmpty()) return@let
+            if (last.wantsPicture && last.answerEvidence.isEmpty()) { last.images += pendingImages.first(); last.explanationImages += pendingImages.drop(1) }
+            else last.explanationImages.addAll(pendingImages)
+        }
 
         // Text after an answer with no "Explanation:" label is this document's way of explaining only
         // if it does so regularly; a one-off (closing notes, an advert after the last question) isn't.
@@ -436,7 +469,7 @@ object McqParser {
         if (unlabelled.size < out.size * 0.25) unlabelled.forEach { it.sections.remove("explanation") }
 
         applyAnswerKeys(lines, out, qs.map { it.start })
-        out.forEach { it.inferFromBold() }
+        out.forEach { it.inferFromEmphasis() }
 
         val firstMarker = qs.firstOrNull { it.numbered }?.let { lines[it.start] }
         val style = when {
@@ -463,6 +496,25 @@ object McqParser {
 
     // ------------------------------------------------------------------ tail & answers
 
+    private data class OptionStyle(val bold: Boolean, val color: Int?, val ticked: Boolean)
+
+    private val tick = Regex("""\s*[✓✔☑]\s*""")
+
+    /**
+     * Pictures between two questions go to whichever question points at a picture and has none
+     * (the previous one first: they come after its options); if neither does, they explain the
+     * previous question's answer.
+     */
+    private fun placeBetween(images: List<Int>, prev: Built?, next: Built) {
+        // The question that asks for a picture takes the first one; any more explain the answer.
+        when {
+            prev == null -> if (next.wantsPicture) next.images += images.first() // else a cover/title picture
+            prev.wantsPicture && prev.answerEvidence.isEmpty() -> { prev.images += images.first(); prev.explanationImages += images.drop(1) }
+            next.wantsPicture -> { next.images.add(0, images.last()); prev.explanationImages += images.dropLast(1) }
+            else -> prev.explanationImages.addAll(images)
+        }
+    }
+
     private fun readTail(lines: List<L>, from: Int, to: Int, b: Built) {
         var section: String? = null
         var answerOpen = false
@@ -477,18 +529,24 @@ object McqParser {
                 Cls.ANSWER -> {
                     if (l.value.isEmpty() && lines.getOrNull(i + 1)?.cls == Cls.KEY) continue // heading of a key table
                     b.answerEvidence += l.value
+                    b.answerEnd = i
                     echo = l.value; answerOpen = true; section = null
                 }
                 Cls.SECTION -> { section = l.key; answerOpen = false; addSection(l.key, l.value) }
                 Cls.META -> b.meta[l.key] = l.value
-                Cls.IMAGE -> b.explanationImages += l.image!!
+                // After the options, a picture is the question's only if the question points at one
+                // ("the image below") and has none yet; otherwise it explains the answer (often a
+                // slide with the answer marked), so it must not be shown before answering.
+                Cls.IMAGE -> if (b.wantsPicture && b.answerEvidence.isEmpty()) b.images += l.image!! else b.explanationImages += l.image!!
                 Cls.KEY -> Unit // applied document-wide
                 Cls.MARKER, Cls.TEXT -> {
                     val s = section
                     when {
-                        answerOpen && b.answerEvidence.last().isEmpty() -> { b.answerEvidence[b.answerEvidence.lastIndex] = l.text; echo = l.text }
+                        answerOpen && b.answerEvidence.last().isEmpty() -> {
+                            b.answerEvidence[b.answerEvidence.lastIndex] = l.text; echo = l.text; b.answerEnd = i
+                        }
                         answerOpen && b.continuesAnswer(echo, l.text) -> {
-                            echo = "$echo ${l.text}"; b.answerEvidence[b.answerEvidence.lastIndex] = echo
+                            echo = "$echo ${l.text}"; b.answerEvidence[b.answerEvidence.lastIndex] = echo; b.answerEnd = i
                         }
                         s != null -> addSection(s, l.text)
                         else -> {
@@ -515,11 +573,40 @@ object McqParser {
 
     private class Built(val number: Int, val page: Int, val y: Float) {
         var stem = ""
+        var answerEnd = -1 // index of the last line of the answer
+        var endPage = page
+        var endY = 1f
+        var x0 = 0f
+        var x1 = 1f
+
+        /**
+         * Where the question sits in the PDF, from its first line to the end of its answer
+         * (lines [from, to)): shown to the user as the original snippet when reviewing.
+         */
+        fun region(lines: List<L>, from: Int, to: Int) {
+            val inside = lines.subList(from, maxOf(from + 1, to))
+            val last = inside.last()
+            val next = lines.getOrNull(from + inside.size)
+            endPage = last.page
+            // A picture line's y is its bottom edge (its top isn't kept), so it can't mark where the
+            // next thing starts: end just below the last line instead.
+            endY = when {
+                next != null && next.image == null && next.page == last.page && next.y > last.y -> next.y
+                last.image != null -> minOf(last.y + 0.006f, 0.97f)
+                else -> minOf(last.y + 0.03f, 0.97f)
+            }
+            // The question's column on a two-column page; the full width otherwise.
+            x0 = inside.minOf { it.x0 }
+            x1 = inside.maxOf { it.x1 }
+            if (x1 - x0 < 0.2f) { x0 = 0f; x1 = 1f }
+        }
+
         val options = mutableListOf<String>()
-        val optionBold = mutableListOf<Boolean>()
+        val optionStyle = mutableListOf<OptionStyle>()
         val sections = linkedMapOf<String, String>()
         val meta = linkedMapOf<String, String>()
         val images = mutableListOf<Int>()
+        val optionImages = mutableListOf<List<Int>>() // per option: its picture(s) when the option is a picture
         val explanationImages = mutableListOf<Int>()
         val answerEvidence = mutableListOf<String>()
         var answerIndex: Int? = null
@@ -542,10 +629,25 @@ object McqParser {
             return after > before + 0.05
         }
 
-        fun inferFromBold() {
+        /**
+         * With no written answer, a PDF often marks the right option visually: a tick, bold, or a
+         * different colour. The answer is the one option that stands out from all the others.
+         */
+        fun inferFromEmphasis() {
             if (answerIndex != null || answerEvidence.isNotEmpty() || options.size < 2) return
-            if (optionBold.count { it } == 1) answerIndex = optionBold.indexOf(true)
+            optionStyle.indices.singleOrNull { optionStyle[it].ticked }?.let { answerIndex = it; return }
+            val counts = optionStyle.map { it.copy(ticked = false) }.groupingBy { it }.eachCount()
+            val odd = counts.filterValues { it == 1 }.keys
+            if (odd.size == 1 && (counts.size == 2 || options.size == 2)) {
+                val o = odd.single()
+                // The standout must be emphasised (bold or coloured), not plainer than the rest.
+                val plain = counts.keys.first { it != o }
+                if ((o.bold && !plain.bold) || (o.color != null && o.color != plain.color)) answerIndex = optionStyle.indexOfFirst { it.copy(ticked = false) == o }
+            }
         }
+
+        /** The question points at a picture ("the image below") and doesn't have one yet. */
+        val wantsPicture: Boolean get() = images.isEmpty() && imageHint.containsMatchIn(stem)
 
         fun resolve() {
             val written = answerEvidence.firstOrNull { it.isNotBlank() } ?: return
@@ -580,17 +682,21 @@ object McqParser {
             val v = mutableListOf<String>()
             if (stem.isEmpty()) v += "empty_stem"
             if (options.size !in 2..6) v += "option_count_${options.size}"
-            if (options.any { it.isEmpty() }) v += "empty_option"
+            if (options.indices.any { options[it].isEmpty() && optionImages.getOrNull(it).isNullOrEmpty() }) v += "empty_option"
             when {
                 flags.isNotEmpty() -> v += flags
                 answerIndex == null -> v += "no_answer"
             }
-            if (options.map { Fuzzy.norm(it) }.toSet().size != options.size) v += "duplicate_options"
+            if (options.indices.map { Fuzzy.norm(options[it]) to optionImages.getOrNull(it).orEmpty() }.toSet().size != options.size) v += "duplicate_options"
             if (imageHint.containsMatchIn(stem) && images.isEmpty()) v += "mentions_image"
             return ParsedQuestion(
                 number = number,
                 page = page,
                 y = y,
+                endPage = endPage,
+                endY = endY,
+                x0 = x0,
+                x1 = x1,
                 stem = stem,
                 options = options.toList(),
                 answerIndex = answerIndex,
@@ -600,6 +706,7 @@ object McqParser {
                 answerText = answerText,
                 images = images.toList(),
                 explanationImages = explanationImages.toList(),
+                optionImages = if (optionImages.any { it.isNotEmpty() }) optionImages.toList() else emptyList(),
             )
         }
     }

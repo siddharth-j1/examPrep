@@ -85,6 +85,10 @@ data class DocumentEntity(
     val error: String? = null,
     val locked: Boolean = false,
     val importedAt: Long = System.currentTimeMillis(),
+    /** Where the PDF was picked from (kept readable), so an import can resume after the app is closed. */
+    val sourceUri: String? = null,
+    /** How many times reading was started; a PDF that keeps stopping the app is given up after a few. */
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
 )
 
 @Entity(
@@ -119,6 +123,14 @@ data class QuestionEntity(
     val folderId: Long? = null,
     /** Corrected by the user: re-reading the PDF keeps these questions as they are. */
     @ColumnInfo(defaultValue = "0") val edited: Boolean = false,
+    /** Per option, its picture ("" = none) when options are pictures; empty when no option has one. */
+    @ColumnInfo(defaultValue = "[]") val optionImages: List<String> = emptyList(),
+    /** Where the question is in the PDF: from [page]/[y] to [endPage]/[endY], across [x0]..[x1]. */
+    @ColumnInfo(defaultValue = "0") val y: Float = 0f,
+    @ColumnInfo(defaultValue = "0") val endPage: Int = 0,
+    @ColumnInfo(defaultValue = "1") val endY: Float = 1f,
+    @ColumnInfo(defaultValue = "0") val x0: Float = 0f,
+    @ColumnInfo(defaultValue = "1") val x1: Float = 1f,
 )
 
 @Entity(

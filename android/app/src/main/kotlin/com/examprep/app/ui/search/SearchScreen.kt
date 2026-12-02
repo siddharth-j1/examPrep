@@ -272,6 +272,7 @@ private fun HitCard(hit: SearchHit, prefixes: List<String>, expanded: Boolean, o
                     reveal = true,
                     onChoose = null,
                     images = q.images,
+                    optionImages = q.optionImages,
                 )
                 ExplanationBlock(q.sections, images = q.explanationImages)
                 QuestionPlaceRow(q.id)

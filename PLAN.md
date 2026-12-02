@@ -379,6 +379,49 @@ Prompted by the 2024 PYQ PDF: all 40 of its questions were flagged under the v0.
 - **Checked on the Narzo:** 2024 re-read in ~18 s with 18/18 pictures; the R8 build (`.rtest`) gives identical results.
 - **Not checked:** the new screens by eye, because the phone was locked.
 
+## 16. Imports that finish, and more PDF layouts (v0.3.1)
+
+A tester left many PDFs importing overnight. In the morning they weren't there, and many questions were waiting in Review.
+
+**Why imports were lost:** in v0.3.0 reading ran only while the app was alive. With the screen off, Android (ColorOS especially) freezes or kills background apps. The next start marked the PDFs "Import was interrupted", and nothing resumed them.
+
+**Imports now:**
+- **The documents table is the queue.** Picking files only lists them ("Waiting to be read…").
+- **A WorkManager job copies and reads them one at a time,** as a foreground job with a notification ("Reading PDFs · 3 of 12 · page 40 of 111"). It keeps running with the screen off.
+- **If Android kills the app, the job comes back by itself.** Tested on the Narzo: an import crashed mid-read restarted after about 20 s and finished.
+- **Read access to the picked file is kept** (persistable URI permission), so an interrupted copy can resume. It's released after copying.
+- **A PDF that crashes the app 3 times is marked failed,** not retried forever. Failed PDFs have **Try again**. Queued PDFs can be cancelled.
+- **Nothing is deleted automatically** except an exact duplicate in the same folder, and that shows a message.
+- **New permissions:** FOREGROUND_SERVICE(_DATA_SYNC) and POST_NOTIFICATIONS. WorkManager adds WAKE_LOCK, ACCESS_NETWORK_STATE and RECEIVE_BOOT_COMPLETED (resume after a reboot). Still no INTERNET.
+
+**Parser and extractor, tested on a third real layout** (`NEETPG-2025.pdf`, 111 pages). It went from 23 to **178 questions, 174 answered**. The 5 still flagged are faults in the PDF: no answer marked (3), options only inside a picture (1), a duplicated option (1).
+- **"Q." without a number** starts a question. A document can mix "Q." and "Q12." (2025 switches at page 81).
+- **Answers by visual emphasis:** the one option that stands out from the others by bold, colour or a tick. Fake bold (regular font drawn again as an outline) counts as bold. A line is bold when most of its letters are, so "C. **Ketosis**" counts.
+- **Picture options** ("A. [graph]"): pictures are placed in reading order by their bottom edge, so each sits after the letter beside it, and a picture in an option's place with no text is that option. Stored per option and shown in option cards and the editor.
+- **Picture placement by what the question says:**
+  - pictures before or among the options belong to the question;
+  - after the options, a picture belongs to the question only if it points at one ("the image below", "point c", "the following ECG") and has none yet;
+  - otherwise it's an explanation picture, shown only after answering. In 2025 these are lecture slides with the answer circled, which would give the answer away.
+- **Picture filtering:** repeated logos and faint watermarks are filtered before tiles are merged. Tiles must touch exactly, so stacked option pictures stay separate.
+
+**Original snippet:** each question stores its region (first line to end of answer, its column on two-column pages). Review and the editor show the PDF's own rendering of it, and any question can show it from its ⋮ menu. When the parser is unsure, you compare against the original instead of trusting it.
+
+**`pdfcheck` (laptop):** runs the app's own extractor source, compiled against desktop PDFBox, and the parser on any PDF. It prints questions, flags and the flagged questions, and can dump lines for test fixtures. It matches the phone's results (2024: 40/18 pictures/2 flagged).
+
+---
+
+## 6d. Small on-device models for PDF reading (research 2026-12-03)
+
+The question: can a small offline model resolve what rules can't (which picture goes with which question, A–D vs 1–4, scanned pages)? Summary of a sourced survey; the speeds for the Helio G85 are estimates, not measured.
+- **Mirage (Cactus, ~22 MB):** Apache-2.0, but built for photos. OCR is Latin-only and capped at 32 lines per image, there are no document benchmarks, and on Android it's reachable only through a C API. Not usable for full pages yet.
+- **Fits a 4 GB phone, bundled, under ~30 MB:**
+  - **OCR for scanned pages:** PaddleOCR (PP-OCRv5 mobile, Apache-2.0, ONNX Runtime). ML Kit Text Recognition v2 is the easier option, but its terms are proprietary.
+  - **Layout detection:** PP-DocLayout-S (~5 MB, Apache-2.0; classes include image and figure title).
+  - Both give boxes that feed the existing parser.
+- **Too slow for 4 GB:** document VLMs (Granite-Docling-258M: ~35 s/page on a 2026 flagship, minutes on the Narzo; PaddleOCR-VL needs ~2 GB).
+- **For ≥ 6 GB phones, as an optional download:** a VLM that only judges crops of flagged questions and pre-fills Review, never deciding on its own. Gemma 4 E2B (LiteRT-LM, Apache-2.0) or Qwen3.5-2B (llama.cpp).
+- **Plan:** rules first (done). Then OCR for scans and a layout detector to check picture placement. A VLM helper only on big phones. **First experiment:** PaddleOCR mobile vs ML Kit on 10 scanned pages on the Narzo (target < 5 s/page, < 300 MB), then PP-DocLayout-S on picture pages.
+
 ---
 
 ## 13. Developer notes
@@ -398,6 +441,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb push ../NEETPG-2026.pdf /sdcard/Android/data/com.examprep.app/files/
 adb shell am start -n com.examprep.app/.MainActivity --es debug_import NEETPG-2026.pdf --es folder "'PYQ 2026'"
 adb logcat -s ExamPrepImport     # one line per import: pages, pictures, style, questions, flagged, sections, time
+
+# What the app would import from any PDF, on the laptop (app's extractor + parser; no picture crops)
+./gradlew -q :pdfcheck:run --args="../NEETPG-2025.pdf --show 10"          # paths are relative to android/..
+./gradlew -q :pdfcheck:run --args="NEETPG-2025.pdf --json q.json --lines lines.json"
 
 # Debug builds only: re-read an imported PDF with the current parser (keeps history), or open a screen
 adb shell am start -S -n com.examprep.app/.MainActivity --es debug_reread "NEETPG-2024.pdf"

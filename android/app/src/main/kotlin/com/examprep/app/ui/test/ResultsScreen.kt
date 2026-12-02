@@ -204,6 +204,7 @@ private fun ResultRow(item: ReviewItem, expanded: Boolean, onToggle: () -> Unit)
                     reveal = true,
                     onChoose = null,
                     images = item.question.images,
+                    optionImages = item.question.optionImages,
                 )
                 ExplanationBlock(item.question.sections, images = item.question.explanationImages)
                 QuestionPlaceRow(item.question.id)
